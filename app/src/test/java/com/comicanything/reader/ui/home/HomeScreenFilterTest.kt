@@ -83,4 +83,35 @@ class HomeScreenFilterTest {
 
         assertEquals(listOf(batman), result)
     }
+
+    @Test
+    fun `the favorites view lists every favorite, including ones never read`() {
+        val unreadFavorite = comic("4", "Akira", ComicFormat.CBZ).apply { isFavorite = true; lastReadTimestamp = 1L }
+        val readFavorite = comic("5", "Bone", ComicFormat.PDF).apply { isFavorite = true; currentPage = 3; lastReadTimestamp = 2L }
+        val readOnly = comic("6", "Saga", ComicFormat.CBZ).apply { currentPage = 3 }
+
+        val result = recentTabComics(listOf(unreadFavorite, readFavorite, readOnly), favoritesOnly = true, query = "", formats = emptySet())
+
+        assertEquals(listOf(readFavorite, unreadFavorite), result)
+    }
+
+    @Test
+    fun `the favorites view still honours the format filter`() {
+        val cbz = comic("4", "Akira", ComicFormat.CBZ).apply { isFavorite = true }
+        val pdf = comic("5", "Bone", ComicFormat.PDF).apply { isFavorite = true }
+
+        val result = recentTabComics(listOf(cbz, pdf), favoritesOnly = true, query = "", formats = setOf(ComicFormat.PDF))
+
+        assertEquals(listOf(pdf), result)
+    }
+
+    @Test
+    fun `the recent view lists only comics that have been read`() {
+        val unreadFavorite = comic("4", "Akira", ComicFormat.CBZ).apply { isFavorite = true }
+        val read = comic("6", "Saga", ComicFormat.CBZ).apply { currentPage = 3 }
+
+        val result = recentTabComics(listOf(unreadFavorite, read), favoritesOnly = false, query = "", formats = emptySet())
+
+        assertEquals(listOf(read), result)
+    }
 }

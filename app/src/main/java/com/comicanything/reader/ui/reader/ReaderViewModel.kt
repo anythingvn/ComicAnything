@@ -16,6 +16,7 @@ import com.comicanything.reader.data.pagesource.PageBitmapCache
 import com.comicanything.reader.data.pagesource.PageDecodeException
 import com.comicanything.reader.data.pagesource.UnsupportedFormatException
 import com.comicanything.reader.data.pagesource.createPageSource
+import com.comicanything.reader.data.pagesource.cropWhiteMargins
 import com.comicanything.reader.data.pagesource.decodeThumbnail
 import com.comicanything.reader.data.repository.DriveConnectionHint
 import com.comicanything.reader.data.repository.DriveConnectionRepository
@@ -94,6 +95,9 @@ data class ReaderUiState(
     // same way they do.
     val isGridLayout: Boolean = true,
     val isControlsVisible: Boolean = true,
+    // Mirrors activeComic.isFavorite. ComicItem is mutated in place, which Compose can't see, so
+    // the bookmark icon is drawn from this.
+    val isActiveComicFavorite: Boolean = false,
     val hasStoragePermission: Boolean = false,
     val isScanningLocal: Boolean = false,
     val currentPageBitmap: Bitmap? = null,
@@ -227,6 +231,7 @@ class ReaderViewModel @JvmOverloads constructor(
     private val searchDriveFolderTree: suspend (String, String, String) -> List<DriveSearchHit> =
         { folderId, query, token -> driveRepo.searchTree(folderId, query, token) },
     private val searchLocalFolderTree: suspend (String, String) -> List<LocalEntry> = localRepo::searchTree,
+    private val cropPage: (Bitmap) -> Bitmap = { it.cropWhiteMargins() },
     // Null (the default every existing test above still gets, since none of them pass this
     // parameter) means "build the default viewModelScope-backed coordinator below" -- that default
     // can't live directly in THIS parameter list since it needs `viewModelScope`, an extension
@@ -772,6 +777,7 @@ class ReaderViewModel @JvmOverloads constructor(
         val (previousCache, previousExtractedDir) = capturePreviousComicResources()
         _uiState.value = _uiState.value.copy(
             activeComic = comic,
+            isActiveComicFavorite = comic.isFavorite,
             currentPage = comic.currentPage,
             totalPages = if (comic.totalPages > 0) comic.totalPages else 48,
             isControlsVisible = true,
@@ -782,6 +788,7 @@ class ReaderViewModel @JvmOverloads constructor(
         )
         activeOpenJob = viewModelScope.launch {
             closePreviousComicResources(previousCache, previousExtractedDir)
+            restoreSavedProgress(comic)
             val source = try {
                 withTimeout(OPEN_TIMEOUT_MS) {
                     withContext(ioDispatcher) {
@@ -885,6 +892,7 @@ class ReaderViewModel @JvmOverloads constructor(
         val (previousCache, previousExtractedDir) = capturePreviousComicResources()
         _uiState.value = _uiState.value.copy(
             activeComic = comic,
+            isActiveComicFavorite = comic.isFavorite,
             isControlsVisible = true,
             pageLoadError = null,
             epubBook = null,
@@ -893,6 +901,7 @@ class ReaderViewModel @JvmOverloads constructor(
         )
         activeOpenJob = viewModelScope.launch {
             closePreviousComicResources(previousCache, previousExtractedDir)
+            restoreSavedProgress(comic)
             val extractionDir = File(epubCacheRoot(), comic.id)
             val book = try {
                 withContext(ioDispatcher) {
@@ -934,7 +943,28 @@ class ReaderViewModel @JvmOverloads constructor(
 
     fun toggleFavorite(comic: ComicItem) {
         comic.isFavorite = !comic.isFavorite
+        if (_uiState.value.activeComic?.id == comic.id) {
+            _uiState.value = _uiState.value.copy(isActiveComicFavorite = comic.isFavorite)
+        }
         persistProgress(comic)
+    }
+
+    /**
+     * A comic picked from a folder listing carries no reading history. Fill in what was saved for
+     * it, so that opening it doesn't overwrite its page and favorite with blanks.
+     */
+    private suspend fun restoreSavedProgress(comic: ComicItem) {
+        val saved = progressRepo.getAll()[comic.id] ?: return
+        if (_uiState.value.activeComic?.id != comic.id) return
+        comic.currentPage = saved.currentPage
+        comic.totalPages = saved.totalPages
+        comic.progressPercentage = saved.progressPercentage
+        comic.isFavorite = saved.isFavorite
+        _uiState.value = _uiState.value.copy(
+            currentPage = saved.currentPage,
+            totalPages = saved.totalPages.coerceAtLeast(1),
+            isActiveComicFavorite = saved.isFavorite
+        )
     }
 
     override fun onCleared() {
@@ -1017,7 +1047,7 @@ class ReaderViewModel @JvmOverloads constructor(
         val cache = pageCache
             ?: return if (_uiState.value.activeComic != null) PageLoadState.Loading else PageLoadState.Failed
         return try {
-            PageLoadState.Loaded(cache.getPage(page))
+            PageLoadState.Loaded(pageForDisplay(cache, page))
         } catch (e: PageDecodeException) {
             PageLoadState.Failed
         }
@@ -1035,16 +1065,29 @@ class ReaderViewModel @JvmOverloads constructor(
         return if (bitmap != null) CoverLoadState.Loaded(bitmap) else CoverLoadState.Unavailable
     }
 
+    /** A page as the reader settings want it shown. The cache keeps pages uncropped. */
+    private suspend fun pageForDisplay(cache: PageBitmapCache, page: Int): Bitmap {
+        val bitmap = cache.getPage(page)
+        if (!_uiState.value.autoCropMargins) return bitmap
+        return withContext(ioDispatcher) { cropPage(bitmap) }
+    }
+
+    // Cropping runs off the main thread, so an earlier request can finish after a later one.
+    private var latestPageRequest = 0
+
     private suspend fun loadPage(cache: PageBitmapCache, page: Int) {
+        val request = ++latestPageRequest
         _uiState.value = _uiState.value.copy(isPageLoading = true)
         try {
-            val bitmap = cache.getPage(page)
+            val bitmap = pageForDisplay(cache, page)
+            if (request != latestPageRequest) return
             _uiState.value = _uiState.value.copy(
                 currentPageBitmap = bitmap,
                 pageLoadError = null,
                 isPageLoading = false
             )
         } catch (e: PageDecodeException) {
+            if (request != latestPageRequest) return
             _uiState.value = _uiState.value.copy(
                 currentPageBitmap = null,
                 pageLoadError = e.message,
@@ -1116,6 +1159,10 @@ class ReaderViewModel @JvmOverloads constructor(
     fun toggleAutoCrop() {
         _uiState.value = _uiState.value.copy(autoCropMargins = !_uiState.value.autoCropMargins)
         persistReaderSettings()
+        // Webtoon and dual pages reload themselves; the single page lives in state.
+        pageCache?.let { cache ->
+            viewModelScope.launch { loadPage(cache, _uiState.value.currentPage) }
+        }
     }
 
     fun toggleGridLayout() {

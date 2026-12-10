@@ -1,6 +1,5 @@
 package com.comicanything.reader.ui.reader
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -20,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -86,12 +84,12 @@ fun SinglePageReader(
         when {
             state.currentPageBitmap != null -> {
                 val bitmap = state.currentPageBitmap!!
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
+                ComicPageImage(
+                    page = bitmap,
                     contentDescription = "${comic.title}, page ${state.currentPage}",
+                    state = state,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(if (state.autoCropMargins) 0.dp else 16.dp)
                         .graphicsLayer(
                             scaleX = scale,
                             scaleY = scale,

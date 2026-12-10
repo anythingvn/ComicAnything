@@ -77,6 +77,25 @@ import kotlin.math.roundToInt
 
 private const val MAX_CONTINUE_READING_COMICS = 10
 
+/**
+ * What the Recent tab shows: the latest comics that have been read, or, in the favorites view,
+ * every favorite whether or not it has been read.
+ */
+internal fun recentTabComics(
+    library: List<ComicItem>,
+    favoritesOnly: Boolean,
+    query: String,
+    formats: Set<ComicFormat>
+): List<ComicItem> {
+    val candidates = if (favoritesOnly) {
+        library.filter { it.isFavorite }
+    } else {
+        library.filter { it.currentPage > 1 || (it.format == ComicFormat.EPUB && it.progressPercentage > 0f) }
+    }
+    val sorted = candidates.filtered(query, formats).sortedByDescending { it.lastReadTimestamp }
+    return if (favoritesOnly) sorted else sorted.take(MAX_CONTINUE_READING_COMICS)
+}
+
 internal fun List<ComicItem>.filtered(query: String, formats: Set<ComicFormat>): List<ComicItem> {
     val trimmedQuery = query.trim()
     return filter { comic ->
@@ -129,6 +148,7 @@ class HomeScreenState {
     var searchQuery by mutableStateOf("")
     var isSearchActive by mutableStateOf(false)
     var selectedFormats by mutableStateOf(setOf<ComicFormat>())
+    var favoritesOnly by mutableStateOf(false)
 }
 
 @Composable
@@ -172,11 +192,12 @@ fun HomeScreen(
         }
     }
 
-    val recentlyReadComics = state.libraryComics
-        .filter { it.currentPage > 1 || (it.format == ComicFormat.EPUB && it.progressPercentage > 0f) }
-        .filtered(homeScreenState.searchQuery, homeScreenState.selectedFormats)
-        .sortedByDescending { it.lastReadTimestamp }
-        .take(MAX_CONTINUE_READING_COMICS)
+    val recentlyReadComics = recentTabComics(
+        state.libraryComics,
+        homeScreenState.favoritesOnly,
+        homeScreenState.searchQuery,
+        homeScreenState.selectedFormats
+    )
 
     Scaffold(
         topBar = {
@@ -273,6 +294,8 @@ fun HomeScreen(
                     state = state,
                     viewModel = viewModel,
                     comics = recentlyReadComics,
+                    favoritesOnly = homeScreenState.favoritesOnly,
+                    onToggleFavoritesOnly = { homeScreenState.favoritesOnly = !homeScreenState.favoritesOnly },
                     selectedFormats = homeScreenState.selectedFormats,
                     onFormatToggle = { format ->
                         homeScreenState.selectedFormats = if (format in homeScreenState.selectedFormats) homeScreenState.selectedFormats - format else homeScreenState.selectedFormats + format
@@ -534,6 +557,8 @@ fun ContinueReadingContent(
     state: ReaderUiState,
     viewModel: ReaderViewModel,
     comics: List<ComicItem>,
+    favoritesOnly: Boolean,
+    onToggleFavoritesOnly: () -> Unit,
     selectedFormats: Set<ComicFormat>,
     onFormatToggle: (ComicFormat) -> Unit,
     isGridLayout: Boolean,
@@ -558,15 +583,26 @@ fun ContinueReadingContent(
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        FormatFilterRow(selectedFormats = selectedFormats, onFormatToggle = onFormatToggle, isGridLayout = isGridLayout, onToggleLayout = onToggleLayout)
+        FormatFilterRow(
+            favoritesOnly = favoritesOnly,
+            onToggleFavoritesOnly = onToggleFavoritesOnly,
+            selectedFormats = selectedFormats,
+            onFormatToggle = onFormatToggle,
+            isGridLayout = isGridLayout,
+            onToggleLayout = onToggleLayout
+        )
 
         when {
             comics.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         EmptyStateMessage(
-                            icon = Icons.AutoMirrored.Filled.MenuBook,
-                            text = "No reading history yet.\nOpen a comic from Storage or Google Drive to see it here.",
+                            icon = if (favoritesOnly) Icons.Default.StarBorder else Icons.AutoMirrored.Filled.MenuBook,
+                            text = if (favoritesOnly) {
+                                "No favorites to show.\nTap the bookmark icon while reading to add one."
+                            } else {
+                                "No reading history yet.\nOpen a comic from Storage or Google Drive to see it here."
+                            },
                             modifier = Modifier.padding(32.dp)
                         )
                         Text(
@@ -711,6 +747,8 @@ private fun ContinueReadingListRow(comic: ComicItem, viewModel: ReaderViewModel,
 
 @Composable
 fun FormatFilterRow(
+    favoritesOnly: Boolean,
+    onToggleFavoritesOnly: () -> Unit,
     selectedFormats: Set<ComicFormat>,
     onFormatToggle: (ComicFormat) -> Unit,
     isGridLayout: Boolean,
@@ -726,6 +764,20 @@ fun FormatFilterRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f)
         ) {
+            item {
+                FilterChip(
+                    selected = favoritesOnly,
+                    onClick = onToggleFavoritesOnly,
+                    label = { Text("Favorites") },
+                    leadingIcon = {
+                        Icon(
+                            if (favoritesOnly) Icons.Default.Star else Icons.Default.StarBorder,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+            }
             items(ComicFormat.entries) { format ->
                 val isSelected = format in selectedFormats
                 FilterChip(

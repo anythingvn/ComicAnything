@@ -2,7 +2,6 @@ package com.comicanything.reader.ui.reader
 
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -20,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -91,23 +89,24 @@ fun DualPageSpreadReader(state: ReaderUiState, viewModel: ReaderViewModel) {
                     translationY = offsetY
                 )
         ) {
-            SpreadPageSlot(page = leftPage, generation = state.pageSourceGeneration, viewModel = viewModel, modifier = Modifier.weight(1f).fillMaxHeight())
+            SpreadPageSlot(page = leftPage, state = state, viewModel = viewModel, modifier = Modifier.weight(1f).fillMaxHeight())
             if (rightPage != null) {
-                SpreadPageSlot(page = rightPage, generation = state.pageSourceGeneration, viewModel = viewModel, modifier = Modifier.weight(1f).fillMaxHeight())
+                SpreadPageSlot(page = rightPage, state = state, viewModel = viewModel, modifier = Modifier.weight(1f).fillMaxHeight())
             }
         }
     }
 }
 
 @Composable
-fun SpreadPageSlot(page: Int, generation: Int, viewModel: ReaderViewModel, modifier: Modifier = Modifier) {
-    val pageState by produceState<PageLoadState>(initialValue = PageLoadState.Loading, key1 = page, key2 = generation) {
+fun SpreadPageSlot(page: Int, state: ReaderUiState, viewModel: ReaderViewModel, modifier: Modifier = Modifier) {
+    val pageState by produceState<PageLoadState>(initialValue = PageLoadState.Loading, key1 = page, key2 = state.pageSourceGeneration, key3 = state.autoCropMargins) {
         value = viewModel.loadPageBitmap(page)
     }
     when (val s = pageState) {
-        is PageLoadState.Loaded -> Image(
-            bitmap = s.bitmap.asImageBitmap(),
+        is PageLoadState.Loaded -> ComicPageImage(
+            page = s.bitmap,
             contentDescription = "Page $page",
+            state = state,
             modifier = modifier
         )
         PageLoadState.Failed -> Box(modifier = modifier, contentAlignment = Alignment.Center) {

@@ -228,9 +228,9 @@ fun EpubReaderScreen(
                 actions = {
                     IconButton(onClick = { viewModel.toggleFavorite(comic) }) {
                         Icon(
-                            imageVector = if (comic.isFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            imageVector = if (state.isActiveComicFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = null,
-                            tint = if (comic.isFavorite) MaterialTheme.colorScheme.secondary else Color.White
+                            tint = if (state.isActiveComicFavorite) MaterialTheme.colorScheme.secondary else Color.White
                         )
                     }
                     IconButton(onClick = { showSettingsSheet = true }) {

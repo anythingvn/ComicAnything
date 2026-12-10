@@ -1,6 +1,5 @@
 package com.comicanything.reader.ui.reader
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -34,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -210,13 +208,14 @@ fun WebtoonReader(state: ReaderUiState, viewModel: ReaderViewModel) {
         ) {
             items(state.totalPages) { index ->
                 val page = index + 1
-                val pageState by produceState<PageLoadState>(initialValue = PageLoadState.Loading, key1 = page, key2 = state.pageSourceGeneration) {
+                val pageState by produceState<PageLoadState>(initialValue = PageLoadState.Loading, key1 = page, key2 = state.pageSourceGeneration, key3 = state.autoCropMargins) {
                     value = viewModel.loadPageBitmap(page)
                 }
                 when (val s = pageState) {
-                    is PageLoadState.Loaded -> Image(
-                        bitmap = s.bitmap.asImageBitmap(),
+                    is PageLoadState.Loaded -> ComicPageImage(
+                        page = s.bitmap,
                         contentDescription = "Page $page",
+                        state = state,
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier.fillMaxWidth()
                     )

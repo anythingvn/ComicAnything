@@ -2265,4 +2265,55 @@ class ReaderViewModelTest {
         assertFalse(restartedViewModel.uiState.value.autoCropMargins)
         assertFalse(restartedViewModel.uiState.value.isGridLayout)
     }
+
+    private fun favoriteTestViewModel() = ReaderViewModel(
+        application = fakeApplication,
+        ioDispatcher = Dispatchers.Unconfined,
+        progressRepo = progressRepo,
+        connectionRepo = connectionRepo, driveLibraryRepo = { driveLibraryRepo }
+    )
+
+    /** What a folder listing hands over: no reading history on it at all. */
+    private fun listedComic(id: String) = ComicItem(
+        id = id,
+        title = "Test",
+        pathOrUrl = "/fake/path.pdf",
+        source = ComicSource.LOCAL,
+        format = ComicFormat.PDF
+    )
+
+    @Test
+    fun `toggleFavorite updates the state the bookmark icon is drawn from`() = runTest {
+        val viewModel = favoriteTestViewModel()
+        val comic = listedComic("icon-comic")
+        viewModel.openComic(comic)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.isActiveComicFavorite)
+
+        viewModel.toggleFavorite(comic)
+
+        assertTrue(viewModel.uiState.value.isActiveComicFavorite)
+    }
+
+    @Test
+    fun `a comic opened from a folder listing keeps its saved page and favorite`() = runTest {
+        progressRepo.save(
+            "saved-comic",
+            com.comicanything.reader.data.repository.ReadingProgress(
+                currentPage = 7, totalPages = 20, progressPercentage = 0.35f, lastReadTimestamp = 1L, isFavorite = true
+            )
+        )
+        val viewModel = favoriteTestViewModel()
+
+        viewModel.openComic(listedComic("saved-comic"))
+        advanceUntilIdle()
+
+        assertEquals(7, viewModel.uiState.value.currentPage)
+        assertTrue(viewModel.uiState.value.isActiveComicFavorite)
+
+        viewModel.closeComic()
+        advanceUntilIdle()
+        assertEquals(7, progressRepo.getAll()["saved-comic"]?.currentPage)
+        assertEquals(true, progressRepo.getAll()["saved-comic"]?.isFavorite)
+    }
 }
