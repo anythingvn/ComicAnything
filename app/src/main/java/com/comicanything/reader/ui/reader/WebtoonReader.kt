@@ -1,7 +1,15 @@
 package com.comicanything.reader.ui.reader
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -14,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -22,10 +31,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -43,6 +58,22 @@ import kotlinx.coroutines.flow.map
 // positive visible height picks the item that's actually dominant at the top.
 private fun LazyListState.topVisibleItemIndex(): Int? =
     layoutInfo.visibleItemsInfo.firstOrNull { it.offset + it.size > 0 }?.index
+
+private const val MAX_ZOOM = 4f
+
+/** Reports two-finger gestures only, taking them before the list can treat them as a scroll. */
+private suspend fun PointerInputScope.detectPinch(onPinch: (centroid: Offset, pan: Offset, zoom: Float) -> Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.count { it.pressed && it.previousPressed } >= 2) {
+                onPinch(event.calculateCentroid(useCurrent = false), event.calculatePan(), event.calculateZoom())
+                event.changes.forEach { it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+    }
+}
 
 @Composable
 fun WebtoonReader(state: ReaderUiState, viewModel: ReaderViewModel) {
@@ -134,42 +165,78 @@ fun WebtoonReader(state: ReaderUiState, viewModel: ReaderViewModel) {
         listState.scrollToItem(targetIndex)
     }
 
-    LazyColumn(
-        state = listState,
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var viewportWidth by remember { mutableIntStateOf(0) }
+    // The zoomed list is wider than the screen; keep its edges from coming inside the screen's.
+    fun clampOffsetX(x: Float, atScale: Float) = x.coerceIn(viewportWidth * (1f - atScale), 0f)
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { viewModel.toggleControls() })
-            }
-    ) {
-        items(state.totalPages) { index ->
-            val page = index + 1
-            val pageState by produceState<PageLoadState>(initialValue = PageLoadState.Loading, key1 = page, key2 = state.pageSourceGeneration) {
-                value = viewModel.loadPageBitmap(page)
-            }
-            when (val s = pageState) {
-                is PageLoadState.Loaded -> Image(
-                    bitmap = s.bitmap.asImageBitmap(),
-                    contentDescription = "Page $page",
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                PageLoadState.Failed -> Box(
-                    modifier = Modifier.fillMaxWidth().height(200.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ErrorOutline,
-                        contentDescription = null,
-                        tint = Color.Gray,
-                        modifier = Modifier.size(48.dp)
-                    )
+            .onSizeChanged { viewportWidth = it.width }
+            .pointerInput(listState) {
+                detectPinch { centroid, pan, zoom ->
+                    val newScale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
+                    // Keep whatever is between the fingers between the fingers.
+                    offsetX = clampOffsetX(centroid.x + pan.x - (centroid.x - offsetX) * newScale / scale, newScale)
+                    listState.dispatchRawDelta(centroid.y / scale - (centroid.y + pan.y) / newScale)
+                    scale = newScale
                 }
-                PageLoadState.Loading -> Box(
-                    modifier = Modifier.fillMaxWidth().height(400.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+            .draggable(
+                orientation = Orientation.Horizontal,
+                enabled = scale > 1f,
+                state = rememberDraggableState { delta -> offsetX = clampOffsetX(offsetX + delta, scale) }
+            )
+    ) {
+        // While zoomed, the list is laid out 1/scale as tall and then drawn scale times bigger.
+        // Its viewport is therefore exactly what's on screen, so ordinary scrolling and flinging
+        // still reach the very top of the first page and the very bottom of the last.
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(1f / scale)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offsetX
+                    transformOrigin = TransformOrigin(0f, 0f)
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { viewModel.toggleControls() })
+                }
+        ) {
+            items(state.totalPages) { index ->
+                val page = index + 1
+                val pageState by produceState<PageLoadState>(initialValue = PageLoadState.Loading, key1 = page, key2 = state.pageSourceGeneration) {
+                    value = viewModel.loadPageBitmap(page)
+                }
+                when (val s = pageState) {
+                    is PageLoadState.Loaded -> Image(
+                        bitmap = s.bitmap.asImageBitmap(),
+                        contentDescription = "Page $page",
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    PageLoadState.Failed -> Box(
+                        modifier = Modifier.fillMaxWidth().height(200.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = Color.Gray,
+                            modifier = Modifier.size(48.dp)
+                        )
+                    }
+                    PageLoadState.Loading -> Box(
+                        modifier = Modifier.fillMaxWidth().height(400.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }
