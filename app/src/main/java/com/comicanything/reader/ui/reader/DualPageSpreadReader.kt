@@ -91,9 +91,9 @@ fun DualPageSpreadReader(state: ReaderUiState, viewModel: ReaderViewModel) {
                     translationY = offsetY
                 )
         ) {
-            SpreadPageSlot(page = leftPage, generation = state.pageSourceGeneration, viewModel = viewModel, modifier = Modifier.weight(1f))
+            SpreadPageSlot(page = leftPage, generation = state.pageSourceGeneration, viewModel = viewModel, modifier = Modifier.weight(1f).fillMaxHeight())
             if (rightPage != null) {
-                SpreadPageSlot(page = rightPage, generation = state.pageSourceGeneration, viewModel = viewModel, modifier = Modifier.weight(1f))
+                SpreadPageSlot(page = rightPage, generation = state.pageSourceGeneration, viewModel = viewModel, modifier = Modifier.weight(1f).fillMaxHeight())
             }
         }
     }

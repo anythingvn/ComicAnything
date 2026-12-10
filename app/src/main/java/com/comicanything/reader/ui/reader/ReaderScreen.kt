@@ -36,6 +36,8 @@ fun ReaderScreen(
     val state by viewModel.uiState.collectAsState()
     var showSettingsSheet by remember { mutableStateOf(false) }
 
+    FullScreenEffect(controlsVisible = state.isControlsVisible)
+
     val bgColor = when (state.filterMode) {
         ColorFilterMode.SEPIA -> Color(0xFFFBF0D9)
         ColorFilterMode.NIGHT -> Color(0xFF1E1E1E)
@@ -91,7 +93,8 @@ fun ReaderScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Black.copy(alpha = 0.85f)
-                )
+                ),
+                windowInsets = readerControlsInsets().only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
             )
         }
 
@@ -106,7 +109,11 @@ fun ReaderScreen(
                 color = Color.Black.copy(alpha = 0.85f),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .windowInsetsPadding(readerControlsInsets().only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(16.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween

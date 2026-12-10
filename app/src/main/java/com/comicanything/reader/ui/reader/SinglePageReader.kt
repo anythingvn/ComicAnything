@@ -90,8 +90,7 @@ fun SinglePageReader(
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = "${comic.title}, page ${state.currentPage}",
                     modifier = Modifier
-                        .fillMaxWidth(0.9f)
-                        .fillMaxHeight(0.85f)
+                        .fillMaxSize()
                         .padding(if (state.autoCropMargins) 0.dp else 16.dp)
                         .graphicsLayer(
                             scaleX = scale,

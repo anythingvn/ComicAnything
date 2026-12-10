@@ -1,6 +1,8 @@
 package com.comicanything.reader.ui.reader
 
 import android.net.Uri
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -44,6 +46,8 @@ fun EpubReaderScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     var showSettingsSheet by remember { mutableStateOf(false) }
+
+    FullScreenEffect(controlsVisible = state.isControlsVisible)
 
     val bgColor = when (state.filterMode) {
         ColorFilterMode.SEPIA -> Color(0xFFFBF0D9)
@@ -127,6 +131,27 @@ fun EpubReaderScreen(
                                         }
                                     }
                                 }
+                            }
+                            val tappedView = this
+                            val tapDetector = GestureDetector(
+                                ctx,
+                                object : GestureDetector.SimpleOnGestureListener() {
+                                    override fun onSingleTapUp(e: MotionEvent): Boolean {
+                                        // A tap on a link follows the link; anywhere else
+                                        // shows or hides the controls.
+                                        val hit = tappedView.hitTestResult.type
+                                        if (hit != WebView.HitTestResult.SRC_ANCHOR_TYPE &&
+                                            hit != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                                        ) {
+                                            viewModel.toggleControls()
+                                        }
+                                        return false
+                                    }
+                                }
+                            )
+                            setOnTouchListener { _, event ->
+                                tapDetector.onTouchEvent(event)
+                                false // the WebView still handles scrolling and links
                             }
                             setOnScrollChangeListener { view, _, scrollY, _, _ ->
                                 val webView = view as WebView
@@ -214,7 +239,8 @@ fun EpubReaderScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Black.copy(alpha = 0.85f)
-                )
+                ),
+                windowInsets = readerControlsInsets().only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
             )
         }
 
