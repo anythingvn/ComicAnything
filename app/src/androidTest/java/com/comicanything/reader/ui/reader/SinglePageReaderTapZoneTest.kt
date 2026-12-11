@@ -1,15 +1,14 @@
 package com.comicanything.reader.ui.reader
 
 import android.app.Application
-import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
+import com.comicanything.reader.ui.createMainThreadComposeRule
 import com.comicanything.reader.data.model.ComicFormat
 import com.comicanything.reader.data.model.ComicItem
 import com.comicanything.reader.data.model.ComicSource
@@ -33,7 +32,7 @@ import java.util.zip.ZipOutputStream
 class SinglePageReaderTapZoneTest {
 
     @get:Rule
-    val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+    val composeTestRule = createMainThreadComposeRule()
 
     private fun buildCbz(pageCount: Int): File {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -60,7 +59,7 @@ class SinglePageReaderTapZoneTest {
             source = ComicSource.LOCAL,
             format = ComicFormat.CBZ
         )
-        viewModel.openComic(comic)
+        composeTestRule.runOnUiThread { viewModel.openComic(comic) }
         composeTestRule.waitUntil(timeoutMillis = 5_000) {
             viewModel.uiState.value.activeComic?.id == comic.id && viewModel.uiState.value.totalPages == pageCount
         }
@@ -87,7 +86,7 @@ class SinglePageReaderTapZoneTest {
     @Test
     fun tappingLeftZoneInLtrModeGoesToPreviousPage() {
         val viewModel = openComic(pageCount = 3)
-        viewModel.setPage(2)
+        composeTestRule.runOnUiThread { viewModel.setPage(2) }
         composeTestRule.waitUntil(timeoutMillis = 5_000) { viewModel.uiState.value.currentPage == 2 }
         composeTestRule.setContent {
             val state by viewModel.uiState.collectAsState()
@@ -123,9 +122,9 @@ class SinglePageReaderTapZoneTest {
     @Test
     fun tapZonesAreReversedInRtlMode() {
         val viewModel = openComic(pageCount = 3)
-        viewModel.setPage(2)
+        composeTestRule.runOnUiThread { viewModel.setPage(2) }
         composeTestRule.waitUntil(timeoutMillis = 5_000) { viewModel.uiState.value.currentPage == 2 }
-        viewModel.setReadingMode(ReadingMode.RTL)
+        composeTestRule.runOnUiThread { viewModel.setReadingMode(ReadingMode.RTL) }
         composeTestRule.setContent {
             val state by viewModel.uiState.collectAsState()
             SinglePageReader(comic = state.activeComic!!, state = state, viewModel = viewModel)

@@ -2,11 +2,9 @@ package com.comicanything.reader.ui.reader
 
 import android.app.Application
 import android.graphics.Bitmap
-import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -14,6 +12,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.test.platform.app.InstrumentationRegistry
+import com.comicanything.reader.ui.createMainThreadComposeRule
 import com.comicanything.reader.data.model.ComicFormat
 import com.comicanything.reader.data.model.ComicItem
 import com.comicanything.reader.data.model.ComicSource
@@ -31,7 +30,7 @@ import java.util.zip.ZipOutputStream
 class ReaderZoomTest {
 
     @get:Rule
-    val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+    val composeTestRule = createMainThreadComposeRule()
 
     private val pageDescription = "Page 1"
 
