@@ -10,13 +10,18 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class PdfPageSource(file: File) : ComicPageSource {
-    private val fileDescriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+class PdfPageSource(
+    private val fileDescriptor: ParcelFileDescriptor,
+    // Set when the file is fetched as it's read: why the latest read failed, if one did.
+    private val takeReadFailure: () -> Exception? = { null }
+) : ComicPageSource {
+    constructor(file: File) : this(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+
     private val renderer = try {
         PdfRenderer(fileDescriptor)
     } catch (e: Exception) {
         fileDescriptor.close()
-        throw e
+        throw takeReadFailure() ?: e
     }
     private val mutex = Mutex()
 
@@ -25,7 +30,8 @@ class PdfPageSource(file: File) : ComicPageSource {
     override suspend fun getPage(page: Int): Bitmap = mutex.withLock {
         withContext(Dispatchers.IO) {
             try {
-                renderer.openPage(page - 1).use { pdfPage ->
+                takeReadFailure()
+                val rendered = renderer.openPage(page - 1).use { pdfPage ->
                     val scale = TARGET_WIDTH_PX.toFloat() / pdfPage.width
                     val bitmap = Bitmap.createBitmap(
                         TARGET_WIDTH_PX,
@@ -36,10 +42,13 @@ class PdfPageSource(file: File) : ComicPageSource {
                     pdfPage.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     bitmap
                 }
+                // The renderer draws what it can and says nothing about the rest.
+                takeReadFailure()?.let { throw it }
+                rendered
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                throw PageDecodeException(page, e)
+                throw PageDecodeException(page, takeReadFailure() ?: e)
             }
         }
     }

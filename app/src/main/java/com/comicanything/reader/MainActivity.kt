@@ -25,6 +25,9 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.comicanything.reader.data.model.ComicFormat
+import com.comicanything.reader.data.pagesource.canStreamFromDrive
+import com.comicanything.reader.data.pagesource.openStreamingPageSource
+import com.comicanything.reader.data.repository.DriveRangeReader
 import com.comicanything.reader.ui.home.HomeScreen
 import com.comicanything.reader.ui.home.rememberHomeScreenState
 import com.comicanything.reader.ui.reader.EpubReaderScreen
@@ -59,9 +62,15 @@ class MainActivity : ComponentActivity() {
                 // runs on DriveDownloadService's foreground-service scope here in the real app --
                 // surviving the app being backgrounded or this Activity being destroyed -- instead
                 // of the plain viewModelScope-backed coordinator every unit test gets by default.
+                val app = application
                 return ReaderViewModel(
-                    application,
-                    driveDownloadCoordinatorOverride = ServiceBoundDriveDownloadCoordinator(application)
+                    app,
+                    openDriveStream = { comic, store, token ->
+                        if (canStreamFromDrive(comic, store)) {
+                            openStreamingPageSource(app, comic.format, DriveRangeReader(comic.id, token))
+                        } else null
+                    },
+                    driveDownloadCoordinatorOverride = ServiceBoundDriveDownloadCoordinator(app)
                 ) as T
             }
         }

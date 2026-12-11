@@ -6,19 +6,36 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif")
+private const val TARGET_WIDTH_PX = 1080
+
+/** Whether a file inside a comic archive is one of its pages. */
+internal fun isImagePage(name: String): Boolean =
+    !name.endsWith("/") &&
+        !name.startsWith("__MACOSX/") &&
+        !name.substringAfterLast('/').startsWith(".") &&
+        name.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS
+
+/** Decodes a page image no bigger than it needs to be. [open] is called twice. */
+internal fun decodePageImage(open: () -> InputStream): Bitmap {
+    val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    open().use { BitmapFactory.decodeStream(it, null, boundsOptions) }
+    val decodeOptions = BitmapFactory.Options().apply {
+        inSampleSize = calculateThumbnailSampleSize(boundsOptions.outWidth, TARGET_WIDTH_PX)
+    }
+    return open().use {
+        BitmapFactory.decodeStream(it, null, decodeOptions)
+            ?: throw IllegalStateException("decodeStream returned null")
+    }
+}
 
 fun listImagePagesSorted(zipFile: ZipFile): List<ZipEntry> {
     return zipFile.entries().asSequence()
-        .filter { entry ->
-            !entry.isDirectory &&
-                !entry.name.startsWith("__MACOSX/") &&
-                !entry.name.substringAfterLast('/').startsWith(".") &&
-                entry.name.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS
-        }
+        .filter { entry -> !entry.isDirectory && isImagePage(entry.name) }
         .sortedWith(compareBy(naturalOrderComparator()) { it.name })
         .toList()
 }
@@ -48,17 +65,7 @@ class CbzPageSource(file: File) : ComicPageSource {
     override suspend fun getPage(page: Int): Bitmap = withContext(Dispatchers.IO) {
         try {
             val entry = pageEntries[page - 1]
-            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            zipFile.getInputStream(entry).use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOptions)
-            }
-            val decodeOptions = BitmapFactory.Options().apply {
-                inSampleSize = calculateThumbnailSampleSize(boundsOptions.outWidth, TARGET_WIDTH_PX)
-            }
-            zipFile.getInputStream(entry).use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
-                    ?: throw IllegalStateException("decodeStream returned null")
-            }
+            decodePageImage { zipFile.getInputStream(entry) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: OutOfMemoryError) {
@@ -70,9 +77,5 @@ class CbzPageSource(file: File) : ComicPageSource {
 
     override fun close() {
         zipFile.close()
-    }
-
-    companion object {
-        private const val TARGET_WIDTH_PX = 1080
     }
 }

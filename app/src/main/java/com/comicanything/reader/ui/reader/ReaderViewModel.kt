@@ -12,6 +12,7 @@ import com.comicanything.reader.data.model.ComicFormat
 import com.comicanything.reader.data.model.ComicItem
 import com.comicanything.reader.data.model.ComicSource
 import com.comicanything.reader.data.model.ReadingMode
+import com.comicanything.reader.data.pagesource.ComicPageSource
 import com.comicanything.reader.data.pagesource.PageBitmapCache
 import com.comicanything.reader.data.pagesource.PageDecodeException
 import com.comicanything.reader.data.pagesource.UnsupportedFormatException
@@ -232,6 +233,10 @@ class ReaderViewModel @JvmOverloads constructor(
         { folderId, query, token -> driveRepo.searchTree(folderId, query, token) },
     private val searchLocalFolderTree: suspend (String, String) -> List<LocalEntry> = localRepo::searchTree,
     private val cropPage: (Bitmap) -> Bitmap = { it.cropWhiteMargins() },
+    // Opens a comic that can be read straight from Drive; null means it has to be downloaded.
+    // MainActivity supplies the real one, since it needs a Context.
+    private val openDriveStream: (ComicItem, () -> DriveDownloadStore, () -> String?) -> ComicPageSource? =
+        { _, _, _ -> null },
     // Null (the default every existing test above still gets, since none of them pass this
     // parameter) means "build the default viewModelScope-backed coordinator below" -- that default
     // can't live directly in THIS parameter list since it needs `viewModelScope`, an extension
@@ -792,8 +797,8 @@ class ReaderViewModel @JvmOverloads constructor(
             val source = try {
                 withTimeout(OPEN_TIMEOUT_MS) {
                     withContext(ioDispatcher) {
-                        val file = comicFileResolver(comic, driveDownloadStore, driveAccessToken)
-                        createPageSource(comic, cbrCacheRoot, file)
+                        openDriveStream(comic, driveDownloadStore, driveAccessToken)
+                            ?: createPageSource(comic, cbrCacheRoot, comicFileResolver(comic, driveDownloadStore, driveAccessToken))
                     }
                 }
             } catch (e: UnsupportedFormatException) {
