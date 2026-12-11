@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -149,6 +150,15 @@ class HomeScreenState {
     var isSearchActive by mutableStateOf(false)
     var selectedFormats by mutableStateOf(setOf<ComicFormat>())
     var favoritesOnly by mutableStateOf(false)
+    var downloadedFolder by mutableStateOf<String?>(null)
+
+    // How far down each list has been scrolled. Kept here because anything a tab remembers for
+    // itself is thrown away when another tab, or the reader, takes its place.
+    private val gridStates = mutableMapOf<String, LazyGridState>()
+    private val listStates = mutableMapOf<String, LazyListState>()
+
+    fun gridState(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState() }
+    fun listState(key: String): LazyListState = listStates.getOrPut(key) { LazyListState() }
 }
 
 @Composable
@@ -303,7 +313,9 @@ fun HomeScreen(
                     isGridLayout = state.isGridLayout,
                     onToggleLayout = { viewModel.toggleGridLayout() },
                     onOpenComic = onOpenComic,
-                    onRequestPermission = onRequestPermission
+                    onRequestPermission = onRequestPermission,
+                    gridState = homeScreenState.gridState("recent"),
+                    listState = homeScreenState.listState("recent")
                 )
                 1 -> JumpToFolderContent(
                     state = state,
@@ -338,13 +350,15 @@ fun HomeScreen(
                     },
                     onDownloadComic = { comic -> viewModel.downloadDriveComic(comic) },
                     onDeleteComicCache = { comic -> viewModel.deleteDriveComicCache(comic) },
-                    onDownloadFolder = { folderId, folderName -> viewModel.downloadDriveFolder(folderId, folderName) }
+                    onDownloadFolder = { folderId, folderName -> viewModel.downloadDriveFolder(folderId, folderName) },
+                    gridStateFor = { folderId -> homeScreenState.gridState("drive:$folderId") }
                 )
                 2 -> DownloadedTabContent(
                     state = state,
                     onLoad = { viewModel.showDownloadedFiles() },
                     onOpenComic = onOpenComic,
-                    onDelete = { comic -> viewModel.deleteDownloadedComic(comic) }
+                    onDelete = { comic -> viewModel.deleteDownloadedComic(comic) },
+                    homeScreenState = homeScreenState
                 )
                 3 -> LocalFilesContent(
                     state = state,
@@ -356,7 +370,8 @@ fun HomeScreen(
                     onNavigateUp = { index -> viewModel.navigateLocalUp(index) },
                     onNavigateToBreadcrumbs = { breadcrumbs -> viewModel.navigateLocalToBreadcrumbs(breadcrumbs) },
                     onOpenComic = onOpenComic,
-                    onRequestPermission = onRequestPermission
+                    onRequestPermission = onRequestPermission,
+                    gridStateFor = { path -> homeScreenState.gridState("local:$path") }
                 )
             }
         }
@@ -564,7 +579,9 @@ fun ContinueReadingContent(
     isGridLayout: Boolean,
     onToggleLayout: () -> Unit,
     onOpenComic: (ComicItem) -> Unit,
-    onRequestPermission: () -> Unit
+    onRequestPermission: () -> Unit,
+    gridState: LazyGridState,
+    listState: LazyListState
 ) {
     if (!state.hasStoragePermission) {
         PermissionRequiredCard(onRequestPermission)
@@ -616,6 +633,7 @@ fun ContinueReadingContent(
             }
             isGridLayout -> {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(2),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -628,6 +646,7 @@ fun ContinueReadingContent(
             }
             else -> {
                 LazyColumn(
+                    state = listState,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -943,15 +962,9 @@ private fun DriveFolderBrowser(
     // Only the Jump to Folder tab passes this -- a shortcut back to the Favorites & Recent list
     // from an icon button inline with the Home button and breadcrumb name, so switching to a
     // different favorite doesn't require backing all the way out first.
-    onShowFavorites: (() -> Unit)? = null
+    onShowFavorites: (() -> Unit)? = null,
+    gridStateFor: (String) -> LazyGridState
 ) {
-    // Keyed by folder id and remembered above the isLoading/error/list `when` below, so it
-    // survives that block swapping away from the grid and back on every navigation (including
-    // navigating BACK UP, which re-fetches from the network just like navigating in does) --
-    // without this, a LazyVerticalGrid's own default scroll state would be torn down and
-    // recreated at the top on every folder visit. Reusing the same LazyGridState instance for a
-    // folder id already seen this session instead restores exactly where the user had scrolled to.
-    val gridStates = remember { mutableMapOf<String, LazyGridState>() }
 
     if (breadcrumbs.isNotEmpty()) {
         BackHandler(enabled = breadcrumbs.size > 1 || onHome != null) {
@@ -1145,7 +1158,7 @@ private fun DriveFolderBrowser(
             val remainingFiles = files.filter { it.comic.id !in cachedIds }
 
             LazyVerticalGrid(
-                state = gridStates.getOrPut(breadcrumbs.last().folderId) { LazyGridState() },
+                state = gridStateFor(breadcrumbs.last().folderId),
                 columns = GridCells.Fixed(1),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1220,8 +1233,8 @@ private fun DriveFolderBrowser(
  * I have" scan, not something kept continuously live).
  *
  * Two-level navigation, mirroring how a real folder browses: first a list of folders that have
- * at least one downloaded file, then drilling into one shows just its files. [selectedFolder] is
- * plain Compose state (not ReaderUiState) since it's pure client-side navigation over data
+ * at least one downloaded file, then drilling into one shows just its files. The open folder lives
+ * in [HomeScreenState] (not ReaderUiState) since it's pure client-side navigation over data
  * that's already fully loaded -- picking a folder never needs a new fetch.
  */
 @Composable
@@ -1229,11 +1242,12 @@ fun DownloadedTabContent(
     state: ReaderUiState,
     onLoad: () -> Unit,
     onOpenComic: (ComicItem) -> Unit,
-    onDelete: (ComicItem) -> Unit
+    onDelete: (ComicItem) -> Unit,
+    homeScreenState: HomeScreenState
 ) {
     LaunchedEffect(Unit) { onLoad() }
 
-    var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var selectedFolder by homeScreenState::downloadedFolder
     val grouped = remember(state.downloadedComics) { state.downloadedComics.groupBy { it.folderName ?: "Unsorted" }.toSortedMap() }
 
     // If the folder currently drilled into loses its last file (the user just deleted it), bounce
@@ -1287,7 +1301,10 @@ fun DownloadedTabContent(
                 EmptyStateMessage(icon = Icons.Default.Download, text = "No files downloaded yet.")
             }
             selectedFolder == null -> {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    state = homeScreenState.listState("downloaded"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(grouped.keys.toList()) { folderName ->
                         val count = grouped[folderName]?.size ?: 0
                         ListItem(
@@ -1304,7 +1321,10 @@ fun DownloadedTabContent(
                 }
             }
             else -> {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    state = homeScreenState.listState("downloaded:$selectedFolder"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(grouped[selectedFolder].orEmpty()) { comic ->
                         DriveComicFileRow(
                             comic = comic,
@@ -1346,7 +1366,8 @@ fun JumpToFolderContent(
     onDownloadComic: (ComicItem) -> Unit,
     onDeleteComicCache: (ComicItem) -> Unit,
     onDownloadFolder: (String, String) -> Unit,
-    onNavigateToMyDrive: () -> Unit
+    onNavigateToMyDrive: () -> Unit,
+    gridStateFor: (String) -> LazyGridState
 ) {
     // folderId to the name pre-filled into the dialog -- "" for a brand new favorite, or the
     // existing custom name when reopened via a saved entry's rename (pencil) icon.
@@ -1463,7 +1484,8 @@ fun JumpToFolderContent(
                         onSetFavorite(folder.id, !isFavorite, folder.name)
                     },
                     onHome = onClearJumpToFolder,
-                    onShowFavorites = { showFavoritesSheet = true }
+                    onShowFavorites = { showFavoritesSheet = true },
+                    gridStateFor = gridStateFor
                 )
             }
         }
@@ -1607,18 +1629,13 @@ fun LocalFilesContent(
     onNavigateUp: (Int) -> Unit,
     onNavigateToBreadcrumbs: (List<LocalBreadcrumb>) -> Unit,
     onOpenComic: (ComicItem) -> Unit,
-    onRequestPermission: () -> Unit
+    onRequestPermission: () -> Unit,
+    gridStateFor: (String) -> LazyGridState
 ) {
     if (!state.hasStoragePermission) {
         PermissionRequiredCard(onRequestPermission)
         return
     }
-
-    // See the matching comment in DriveFolderBrowser -- keyed by folder path here since local
-    // folders don't have an id, but for the same reason: fetchCurrentLocalFolder() re-reads the
-    // directory (and flips isLoadingLocalFolder) on every navigation including navigating back up,
-    // which would otherwise reset an un-hoisted grid's scroll position to the top every time.
-    val gridStates = remember { mutableMapOf<String, LazyGridState>() }
 
     LaunchedEffect(state.hasStoragePermission) {
         if (state.hasStoragePermission && state.localBreadcrumbs.isEmpty()) {
@@ -1753,7 +1770,7 @@ fun LocalFilesContent(
             }
             else -> {
                 LazyVerticalGrid(
-                    state = gridStates.getOrPut(state.localBreadcrumbs.last().path) { LazyGridState() },
+                    state = gridStateFor(state.localBreadcrumbs.last().path),
                     columns = GridCells.Fixed(1),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
