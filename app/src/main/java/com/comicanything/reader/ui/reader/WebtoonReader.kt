@@ -1,6 +1,7 @@
 package com.comicanything.reader.ui.reader
 
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -15,9 +16,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,7 +48,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 
 // A plain `visibleItemsInfo.firstOrNull()` reports whichever item has the smallest index among
 // items that intersect the viewport at all -- including one with only a handful of pixels
@@ -132,9 +134,14 @@ fun WebtoonReader(state: ReaderUiState, viewModel: ReaderViewModel) {
 
     LaunchedEffect(listState, resumeScrollDone) {
         if (!resumeScrollDone) return@LaunchedEffect
-        snapshotFlow { listState.topVisibleItemIndex() }
+        snapshotFlow {
+            // The last page may be too short ever to reach the top of the screen, so reaching the
+            // end of the list counts as being on it.
+            val top = listState.topVisibleItemIndex()
+            val pages = viewModel.uiState.value.totalPages
+            if (top != null && !listState.canScrollForward) pages else top?.let { (it + 1).coerceAtMost(pages) }
+        }
             .filterNotNull()
-            .map { it + 1 }
             .distinctUntilChanged()
             .collect { page ->
                 lastReportedPage = page
@@ -163,23 +170,39 @@ fun WebtoonReader(state: ReaderUiState, viewModel: ReaderViewModel) {
         listState.scrollToItem(targetIndex)
     }
 
+    // The volume keys.
+    LaunchedEffect(listState) {
+        viewModel.webtoonScrolls.collect { forward ->
+            if (forward && !listState.canScrollForward) {
+                viewModel.openNextComic()
+            } else {
+                // A little less than a screenful, so the last lines read stay in view.
+                val step = listState.layoutInfo.viewportSize.height * 0.8f
+                listState.animateScrollBy(if (forward) step else -step)
+            }
+        }
+    }
+
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var viewportWidth by remember { mutableIntStateOf(0) }
     // The zoomed list is wider than the screen; keep its edges from coming inside the screen's.
     fun clampOffsetX(x: Float, atScale: Float) = x.coerceIn(viewportWidth * (1f - atScale), 0f)
+    // Zooms keeping whatever is at [point] on screen there, carried along by [pan].
+    fun zoomTo(newScale: Float, point: Offset, pan: Offset = Offset.Zero) {
+        offsetX = clampOffsetX(point.x + pan.x - (point.x - offsetX) * newScale / scale, newScale)
+        listState.dispatchRawDelta(point.y / scale - (point.y + pan.y) / newScale)
+        scale = newScale
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { viewportWidth = it.width }
             .pointerInput(listState) {
+                // Keep whatever is between the fingers between the fingers.
                 detectPinch { centroid, pan, zoom ->
-                    val newScale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
-                    // Keep whatever is between the fingers between the fingers.
-                    offsetX = clampOffsetX(centroid.x + pan.x - (centroid.x - offsetX) * newScale / scale, newScale)
-                    listState.dispatchRawDelta(centroid.y / scale - (centroid.y + pan.y) / newScale)
-                    scale = newScale
+                    zoomTo((scale * zoom).coerceIn(1f, MAX_ZOOM), centroid, pan)
                 }
             }
             .draggable(
@@ -203,7 +226,14 @@ fun WebtoonReader(state: ReaderUiState, viewModel: ReaderViewModel) {
                     transformOrigin = TransformOrigin(0f, 0f)
                 }
                 .pointerInput(Unit) {
-                    detectTapGestures(onTap = { viewModel.toggleControls() })
+                    detectTapGestures(
+                        onTap = { viewModel.toggleControls() },
+                        onDoubleTap = { tap ->
+                            // The tap is measured on the list, which is drawn scaled and shifted.
+                            val onScreen = Offset(offsetX + tap.x * scale, tap.y * scale)
+                            zoomTo(if (scale > 1f) 1f else DOUBLE_TAP_ZOOM, onScreen)
+                        }
+                    )
                 }
         ) {
             items(state.totalPages) { index ->
@@ -235,6 +265,16 @@ fun WebtoonReader(state: ReaderUiState, viewModel: ReaderViewModel) {
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+            state.nextComic?.let { next ->
+                item {
+                    Button(
+                        onClick = { viewModel.openNextComic() },
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
+                    ) {
+                        Text("Next: ${next.title}")
                     }
                 }
             }

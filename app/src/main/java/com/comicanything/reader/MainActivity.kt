@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
@@ -129,6 +130,7 @@ class MainActivity : ComponentActivity() {
         // change from outside the app (unlike Drive's connection state), so loading them once
         // here is enough -- no need to repeat this on every onResume().
         viewModel.loadReaderSettings()
+        viewModel.loadReadingProgress()
         viewModel.loadSavedDriveLinks()
         requestNotificationPermissionIfNeeded()
         setContent {
@@ -181,6 +183,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val forward = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> true
+            KeyEvent.KEYCODE_VOLUME_UP -> false
+            else -> return super.dispatchKeyEvent(event)
+        }
+        val isNewPress = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        return viewModel.onVolumeKey(forward, isNewPress) || super.dispatchKeyEvent(event)
     }
 
     override fun onResume() {

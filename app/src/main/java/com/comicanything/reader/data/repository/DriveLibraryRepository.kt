@@ -67,11 +67,13 @@ class DriveLibraryRepository(
         }
     }
 
-    suspend fun save(comicId: String, entry: DriveLibraryEntry) = withContext(ioDispatcher) {
+    suspend fun save(comicId: String, entry: DriveLibraryEntry) = saveAll(mapOf(comicId to entry))
+
+    suspend fun saveAll(changes: Map<String, DriveLibraryEntry>) = withContext(ioDispatcher) {
         try {
             dataStore.edit { prefs ->
                 val current = prefs[ENTRIES_KEY]?.let { decode(it) } ?: emptyMap()
-                val updated = current + (comicId to entry)
+                val updated = current + changes
                 prefs[ENTRIES_KEY] = Gson().toJson(updated)
             }
             Unit

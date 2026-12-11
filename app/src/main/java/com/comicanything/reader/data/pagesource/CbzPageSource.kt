@@ -47,7 +47,7 @@ fun naturalOrderComparator(): Comparator<String> = Comparator { a, b ->
         val x = ax[i]
         val y = bx[i]
         val cmp = if (x.first().isDigit() && y.first().isDigit()) {
-            x.toLong().compareTo(y.toLong())
+            x.toBigInteger().compareTo(y.toBigInteger())
         } else {
             x.compareTo(y)
         }
@@ -55,6 +55,10 @@ fun naturalOrderComparator(): Comparator<String> = Comparator { a, b ->
     }
     ax.size.compareTo(bx.size)
 }
+
+/** The order for names people see: "Vol 2" before "Vol 10", whatever their capitals. */
+fun <T> byName(name: (T) -> String): Comparator<T> =
+    compareBy(naturalOrderComparator()) { name(it).lowercase() }
 
 class CbzPageSource(file: File) : ComicPageSource {
     private val zipFile = ZipFile(file)

@@ -168,4 +168,18 @@ class LocalFileRepositoryTest {
 
         assertTrue(result.isEmpty())
     }
+
+    @Test
+    fun `listDirectory orders numbered names by number, ignoring case`() = runTest {
+        listOf("Series 10", "series 2", "Series 1").forEach { tempFolder.newFolder(it) }
+        listOf("Vol 10.cbz", "vol 2.cbz", "Vol 1.cbz").forEach { tempFolder.newFile(it) }
+        val repo = LocalFileRepository(rootPath = tempFolder.root.absolutePath)
+
+        val result = repo.listDirectory(tempFolder.root.absolutePath)
+
+        assertEquals(
+            listOf("Series 1", "series 2", "Series 10", "Vol 1.cbz", "vol 2.cbz", "Vol 10.cbz"),
+            result.map { if (it is LocalEntry.Folder) it.name else (it as LocalEntry.ComicFile).comic.title }
+        )
+    }
 }

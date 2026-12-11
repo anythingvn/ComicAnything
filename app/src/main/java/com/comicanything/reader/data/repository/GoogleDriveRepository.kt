@@ -3,6 +3,7 @@ package com.comicanything.reader.data.repository
 import com.comicanything.reader.data.model.ComicFormat
 import com.comicanything.reader.data.model.ComicItem
 import com.comicanything.reader.data.model.ComicSource
+import com.comicanything.reader.data.pagesource.byName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -116,8 +117,8 @@ class GoogleDriveRepository {
     }
 
     private fun sortDriveEntries(entries: List<DriveEntry>): List<DriveEntry> {
-        val sortedFolders = entries.filterIsInstance<DriveEntry.Folder>().sortedBy { it.name.lowercase() }
-        val sortedFiles = entries.filterIsInstance<DriveEntry.ComicFile>().sortedBy { it.comic.title.lowercase() }
+        val sortedFolders = entries.filterIsInstance<DriveEntry.Folder>().sortedWith(byName { it.name })
+        val sortedFiles = entries.filterIsInstance<DriveEntry.ComicFile>().sortedWith(byName { it.comic.title })
         return sortedFolders + sortedFiles
     }
 

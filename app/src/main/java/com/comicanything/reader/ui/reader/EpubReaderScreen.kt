@@ -48,6 +48,7 @@ fun EpubReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
 
     FullScreenEffect(controlsVisible = state.isControlsVisible)
+    RotationLockEffect(locked = state.lockRotation)
 
     val bgColor = when (state.filterMode) {
         ColorFilterMode.SEPIA -> Color(0xFFFBF0D9)
@@ -62,145 +63,151 @@ fun EpubReaderScreen(
             .fillMaxSize()
             .background(bgColor)
     ) {
-        val book = state.epubBook
-        when {
-            book != null -> {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        val extractedDir = book.extractedDir
-                        val assetLoader = WebViewAssetLoader.Builder()
-                            .addPathHandler(
-                                "/epub/",
-                                WebViewAssetLoader.InternalStoragePathHandler(ctx, extractedDir)
-                            )
-                            .build()
-                        val relativePath = book.combinedHtmlFile.relativeTo(extractedDir).path
-                            .replace(File.separatorChar, '/')
-                        val targetUrl = "https://appassets.androidplatform.net/epub/$relativePath"
-                        val resumePercentage = comic.progressPercentage
-                        val density = ctx.resources.displayMetrics.density
+        BrightnessSwipeArea(
+            brightness = state.brightness,
+            onChange = viewModel::setBrightness,
+            onChangeFinished = viewModel::saveBrightness
+        ) {
+            val book = state.epubBook
+            when {
+                book != null -> {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            val extractedDir = book.extractedDir
+                            val assetLoader = WebViewAssetLoader.Builder()
+                                .addPathHandler(
+                                    "/epub/",
+                                    WebViewAssetLoader.InternalStoragePathHandler(ctx, extractedDir)
+                                )
+                                .build()
+                            val relativePath = book.combinedHtmlFile.relativeTo(extractedDir).path
+                                .replace(File.separatorChar, '/')
+                            val targetUrl = "https://appassets.androidplatform.net/epub/$relativePath"
+                            val resumePercentage = comic.progressPercentage
+                            val density = ctx.resources.displayMetrics.density
 
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = false // unused by this reader, disable unused capability
-                            // Real network fetches are never needed: WebViewAssetLoader's
-                            // shouldInterceptRequest below answers every /epub/ request BEFORE it
-                            // would hit the network, so local asset loading is unaffected. This
-                            // blocks EPUB-embedded JS/CSS/img references from ever reaching the
-                            // live internet (tracking pixels, exfiltration, etc.) -- this app is
-                            // offline-first and EPUBs are routinely sourced from untrusted origins.
-                            settings.blockNetworkLoads = true
-                            settings.allowFileAccess = false // WebViewAssetLoader replaces file:// entirely
-                            settings.allowContentAccess = false
-                            webViewClient = object : WebViewClientCompat() {
-                                override fun shouldInterceptRequest(
-                                    view: WebView,
-                                    request: WebResourceRequest
-                                ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = false // unused by this reader, disable unused capability
+                                // Real network fetches are never needed: WebViewAssetLoader's
+                                // shouldInterceptRequest below answers every /epub/ request BEFORE it
+                                // would hit the network, so local asset loading is unaffected. This
+                                // blocks EPUB-embedded JS/CSS/img references from ever reaching the
+                                // live internet (tracking pixels, exfiltration, etc.) -- this app is
+                                // offline-first and EPUBs are routinely sourced from untrusted origins.
+                                settings.blockNetworkLoads = true
+                                settings.allowFileAccess = false // WebViewAssetLoader replaces file:// entirely
+                                settings.allowContentAccess = false
+                                webViewClient = object : WebViewClientCompat() {
+                                    override fun shouldInterceptRequest(
+                                        view: WebView,
+                                        request: WebResourceRequest
+                                    ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
 
-                                override fun shouldInterceptRequest(
-                                    view: WebView,
-                                    url: String
-                                ): WebResourceResponse? = assetLoader.shouldInterceptRequest(Uri.parse(url))
+                                    override fun shouldInterceptRequest(
+                                        view: WebView,
+                                        url: String
+                                    ): WebResourceResponse? = assetLoader.shouldInterceptRequest(Uri.parse(url))
 
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView,
-                                    request: WebResourceRequest
-                                ): Boolean {
-                                    // Block navigation to anything outside the app's own local
-                                    // asset-loader origin -- e.g. a tapped link inside EPUB content
-                                    // must never take over this in-reader WebView and load the live
-                                    // web with no browser chrome around it.
-                                    return !request.url.toString().startsWith(ASSET_LOADER_ORIGIN)
-                                }
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView,
+                                        request: WebResourceRequest
+                                    ): Boolean {
+                                        // Block navigation to anything outside the app's own local
+                                        // asset-loader origin -- e.g. a tapped link inside EPUB content
+                                        // must never take over this in-reader WebView and load the live
+                                        // web with no browser chrome around it.
+                                        return !request.url.toString().startsWith(ASSET_LOADER_ORIGIN)
+                                    }
 
-                                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                                    return !url.startsWith(ASSET_LOADER_ORIGIN)
-                                }
+                                    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                                        return !url.startsWith(ASSET_LOADER_ORIGIN)
+                                    }
 
-                                override fun onPageFinished(view: WebView, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    view.post {
-                                        view.evaluateJavascript(
-                                            buildThemeJs(viewModel.uiState.value.filterMode),
-                                            null
-                                        )
-                                        if (resumePercentage > 0f) {
-                                            restoreScrollWhenLaidOut(view, density, resumePercentage, attempt = 0)
+                                    override fun onPageFinished(view: WebView, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        view.post {
+                                            view.evaluateJavascript(
+                                                buildThemeJs(viewModel.uiState.value.filterMode),
+                                                null
+                                            )
+                                            if (resumePercentage > 0f) {
+                                                restoreScrollWhenLaidOut(view, density, resumePercentage, attempt = 0)
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            val tappedView = this
-                            val tapDetector = GestureDetector(
-                                ctx,
-                                object : GestureDetector.SimpleOnGestureListener() {
-                                    override fun onSingleTapUp(e: MotionEvent): Boolean {
-                                        // A tap on a link follows the link; anywhere else
-                                        // shows or hides the controls.
-                                        val hit = tappedView.hitTestResult.type
-                                        if (hit != WebView.HitTestResult.SRC_ANCHOR_TYPE &&
-                                            hit != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
-                                        ) {
-                                            viewModel.toggleControls()
+                                val tappedView = this
+                                val tapDetector = GestureDetector(
+                                    ctx,
+                                    object : GestureDetector.SimpleOnGestureListener() {
+                                        override fun onSingleTapUp(e: MotionEvent): Boolean {
+                                            // A tap on a link follows the link; anywhere else
+                                            // shows or hides the controls.
+                                            val hit = tappedView.hitTestResult.type
+                                            if (hit != WebView.HitTestResult.SRC_ANCHOR_TYPE &&
+                                                hit != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                                            ) {
+                                                viewModel.toggleControls()
+                                            }
+                                            return false
                                         }
-                                        return false
+                                    }
+                                )
+                                setOnTouchListener { _, event ->
+                                    tapDetector.onTouchEvent(event)
+                                    false // the WebView still handles scrolling and links
+                                }
+                                setOnScrollChangeListener { view, _, scrollY, _, _ ->
+                                    val webView = view as WebView
+                                    val contentHeightPx = (webView.contentHeight * density).toInt()
+                                    val maxScroll = contentHeightPx - webView.height
+                                    if (maxScroll > 0) {
+                                        viewModel.setEpubScrollProgress(scrollY.toFloat() / maxScroll.toFloat())
                                     }
                                 }
-                            )
-                            setOnTouchListener { _, event ->
-                                tapDetector.onTouchEvent(event)
-                                false // the WebView still handles scrolling and links
+                                loadUrl(targetUrl)
                             }
-                            setOnScrollChangeListener { view, _, scrollY, _, _ ->
-                                val webView = view as WebView
-                                val contentHeightPx = (webView.contentHeight * density).toInt()
-                                val maxScroll = contentHeightPx - webView.height
-                                if (maxScroll > 0) {
-                                    viewModel.setEpubScrollProgress(scrollY.toFloat() / maxScroll.toFloat())
-                                }
-                            }
-                            loadUrl(targetUrl)
+                        },
+                        update = { webView ->
+                            webView.evaluateJavascript(buildThemeJs(state.filterMode), null)
+                        },
+                        onRelease = { webView ->
+                            // WebView is not destroyed automatically when this composable leaves
+                            // composition -- without an explicit destroy() call, repeated open/close
+                            // cycles of the reader accumulate native-heap WebView instances (a
+                            // well-known Android leak hazard).
+                            webView.stopLoading()
+                            webView.loadUrl("about:blank")
+                            webView.removeAllViews()
+                            webView.destroy()
                         }
-                    },
-                    update = { webView ->
-                        webView.evaluateJavascript(buildThemeJs(state.filterMode), null)
-                    },
-                    onRelease = { webView ->
-                        // WebView is not destroyed automatically when this composable leaves
-                        // composition -- without an explicit destroy() call, repeated open/close
-                        // cycles of the reader accumulate native-heap WebView instances (a
-                        // well-known Android leak hazard).
-                        webView.stopLoading()
-                        webView.loadUrl("about:blank")
-                        webView.removeAllViews()
-                        webView.destroy()
-                    }
-                )
-            }
-            state.pageLoadError != null -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.ErrorOutline,
-                            contentDescription = null,
-                            tint = Color.Gray,
-                            modifier = Modifier.size(64.dp)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = state.pageLoadError!!,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
+                    )
+                }
+                state.pageLoadError != null -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = Color.Gray,
+                                modifier = Modifier.size(64.dp)
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = state.pageLoadError!!,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
                     }
                 }
-            }
-            else -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                else -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }
@@ -268,6 +275,7 @@ fun EpubReaderScreen(
                             )
                         }
                     }
+                    SettingSwitch("Lock Screen Rotation", state.lockRotation) { viewModel.toggleRotationLock() }
                 }
             }
         }

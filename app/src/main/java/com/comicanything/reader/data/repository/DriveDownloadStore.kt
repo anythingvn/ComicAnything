@@ -1,5 +1,6 @@
 package com.comicanything.reader.data.repository
 
+import com.comicanything.reader.data.pagesource.byName
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -62,9 +63,10 @@ class DriveDownloadStore(private val downloadsRoot: File) {
      */
     fun listAll(): List<DownloadedFile> {
         val folderDirs = downloadsRoot.listFiles { f -> f.isDirectory } ?: return emptyList()
-        return folderDirs.flatMap { folderDir ->
+        return folderDirs.sortedWith(byName { it.name }).flatMap { folderDir ->
             val files = folderDir.listFiles { f -> f.isFile && !f.name.endsWith(".part") } ?: emptyArray()
-            files.map { file -> DownloadedFile(folderName = folderDir.name, title = file.name, file = file) }
+            files.sortedWith(byName { it.name })
+                .map { file -> DownloadedFile(folderName = folderDir.name, title = file.name, file = file) }
         }
     }
 

@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -18,6 +20,7 @@ import com.comicanything.reader.data.model.ComicItem
 import com.comicanything.reader.data.model.ComicSource
 import com.comicanything.reader.data.model.ReadingMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -26,7 +29,7 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** Two-finger zoom in each paged-image reading mode. */
+/** Zooming in each paged-image reading mode: two fingers, or a double tap. */
 class ReaderZoomTest {
 
     @get:Rule
@@ -104,9 +107,96 @@ class ReaderZoomTest {
         }
         waitForPage(pageDescription)
         // WebtoonReader spends ~600ms settling on the resume page before it is ready.
-        Thread.sleep(1_000)
-        composeTestRule.waitForIdle()
+        passTime()
         return viewModel
+    }
+
+    /** Moves the test's own clock on, past the reader's delays and the double-tap window. */
+    private fun passTime() {
+        composeTestRule.mainClock.advanceTimeBy(1_000)
+        composeTestRule.waitForIdle()
+    }
+
+    private fun doubleTapMiddle() {
+        composeTestRule.onRoot().performTouchInput { doubleClick(center) }
+        passTime()
+    }
+
+    @Test
+    fun singlePageZoomsWithADoubleTapAndBackWithAnother() {
+        val viewModel = openComic(ReadingMode.LTR)
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            SinglePageReader(state.activeComic!!, state, viewModel)
+        }
+        waitForPage("Zoom Test, page 1")
+
+        doubleTapMiddle()
+        assertTrue(pageCorner("Zoom Test, page 1").x < -50f)
+        assertTrue(viewModel.uiState.value.isControlsVisible)
+
+        doubleTapMiddle()
+        assertEquals(0f, pageCorner("Zoom Test, page 1").x, 1f)
+    }
+
+    @Test
+    fun aSingleTapInTheMiddleStillShowsAndHidesTheControls() {
+        val viewModel = openComic(ReadingMode.LTR)
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            SinglePageReader(state.activeComic!!, state, viewModel)
+        }
+        waitForPage("Zoom Test, page 1")
+
+        composeTestRule.onRoot().performTouchInput { click(center) }
+        passTime()
+
+        assertFalse(viewModel.uiState.value.isControlsVisible)
+    }
+
+    @Test
+    fun quickTapsAtTheSideTurnPagesInsteadOfZooming() {
+        val viewModel = openComic(ReadingMode.LTR)
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            SinglePageReader(state.activeComic!!, state, viewModel)
+        }
+        waitForPage("Zoom Test, page 1")
+
+        composeTestRule.onRoot().performTouchInput {
+            click(Offset(width * 0.9f, center.y))
+            advanceEventTime(80)
+            click(Offset(width * 0.9f, center.y))
+        }
+        passTime()
+
+        assertEquals(3, viewModel.uiState.value.currentPage)
+    }
+
+    @Test
+    fun dualSpreadZoomsWithADoubleTap() {
+        val viewModel = openComic(ReadingMode.DUAL_SPREAD)
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            DualPageSpreadReader(state, viewModel)
+        }
+        waitForPage(pageDescription)
+
+        doubleTapMiddle()
+
+        assertTrue(pageCorner().x < -50f)
+    }
+
+    @Test
+    fun webtoonZoomsWithADoubleTapAndBackWithAnother() {
+        val viewModel = showWebtoon()
+
+        doubleTapMiddle()
+        assertTrue(pageCorner().x < -50f)
+        assertTrue(viewModel.uiState.value.isControlsVisible)
+
+        doubleTapMiddle()
+        assertEquals(0f, pageCorner().x, 1f)
     }
 
     @Test

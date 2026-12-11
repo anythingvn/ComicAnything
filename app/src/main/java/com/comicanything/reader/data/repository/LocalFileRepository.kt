@@ -3,6 +3,7 @@ package com.comicanything.reader.data.repository
 import com.comicanything.reader.data.model.ComicFormat
 import com.comicanything.reader.data.model.ComicItem
 import com.comicanything.reader.data.model.ComicSource
+import com.comicanything.reader.data.pagesource.byName
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,7 +39,7 @@ class LocalFileRepository(
 
     /**
      * Lists the immediate (non-recursive) contents of [path]: subfolders first, then comic files
-     * directly in this directory, both sorted case-insensitively by name. Hidden directories
+     * directly in this directory, both sorted by name (see [byName]). Hidden directories
      * (dotfiles) are skipped, matching standard file-manager behavior. Unlike
      * [scanStorageDirectories], this never descends into subfolders -- the caller drives descent
      * by calling this again with a subfolder's path, so browsing a huge storage tree stays fast
@@ -50,13 +51,13 @@ class LocalFileRepository(
 
         val folders = children
             .filter { it.isDirectory && !it.name.startsWith(".") }
-            .sortedBy { it.name.lowercase() }
+            .sortedWith(byName { it.name })
             .map { LocalEntry.Folder(it.absolutePath, it.name) }
 
         val files = children
             .filter { it.isFile }
             .mapNotNull { file -> formatFor(file.name)?.let { format -> comicItemFor(file, format) } }
-            .sortedBy { it.title.lowercase() }
+            .sortedWith(byName { it.title })
             .map { LocalEntry.ComicFile(it) }
 
         folders + files

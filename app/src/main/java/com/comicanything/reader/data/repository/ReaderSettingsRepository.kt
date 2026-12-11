@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -21,7 +22,11 @@ data class ReaderSettings(
     val readingMode: ReadingMode = ReadingMode.LTR,
     val filterMode: ColorFilterMode = ColorFilterMode.AMOLED_BLACK,
     val autoCropMargins: Boolean = true,
-    val isGridLayout: Boolean = true
+    val isGridLayout: Boolean = true,
+    val volumeKeysTurnPages: Boolean = true,
+    // Screen brightness while reading, 0 to 1. Negative means leave the phone's setting alone.
+    val brightness: Float = -1f,
+    val lockRotation: Boolean = false
 )
 
 private val Context.readerSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -46,7 +51,10 @@ class ReaderSettingsRepository(
                 filterMode = prefs[FILTER_MODE_KEY]?.let { runCatching { ColorFilterMode.valueOf(it) }.getOrNull() }
                     ?: defaults.filterMode,
                 autoCropMargins = prefs[AUTO_CROP_KEY] ?: defaults.autoCropMargins,
-                isGridLayout = prefs[GRID_LAYOUT_KEY] ?: defaults.isGridLayout
+                isGridLayout = prefs[GRID_LAYOUT_KEY] ?: defaults.isGridLayout,
+                volumeKeysTurnPages = prefs[VOLUME_KEYS_KEY] ?: defaults.volumeKeysTurnPages,
+                brightness = prefs[BRIGHTNESS_KEY] ?: defaults.brightness,
+                lockRotation = prefs[LOCK_ROTATION_KEY] ?: defaults.lockRotation
             )
         } catch (e: IOException) {
             ReaderSettings()
@@ -60,6 +68,9 @@ class ReaderSettingsRepository(
                 prefs[FILTER_MODE_KEY] = settings.filterMode.name
                 prefs[AUTO_CROP_KEY] = settings.autoCropMargins
                 prefs[GRID_LAYOUT_KEY] = settings.isGridLayout
+                prefs[VOLUME_KEYS_KEY] = settings.volumeKeysTurnPages
+                prefs[BRIGHTNESS_KEY] = settings.brightness
+                prefs[LOCK_ROTATION_KEY] = settings.lockRotation
             }
         } catch (e: IOException) {
             // Matches DriveConnectionRepository/ReadingProgressRepository's posture: a failed
@@ -72,5 +83,8 @@ class ReaderSettingsRepository(
         private val FILTER_MODE_KEY = stringPreferencesKey("filter_mode")
         private val AUTO_CROP_KEY = booleanPreferencesKey("auto_crop_margins")
         private val GRID_LAYOUT_KEY = booleanPreferencesKey("is_grid_layout")
+        private val VOLUME_KEYS_KEY = booleanPreferencesKey("volume_keys_turn_pages")
+        private val BRIGHTNESS_KEY = floatPreferencesKey("brightness")
+        private val LOCK_ROTATION_KEY = booleanPreferencesKey("lock_rotation")
     }
 }

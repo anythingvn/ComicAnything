@@ -64,4 +64,11 @@ class CbzPageSourceTest {
         assertEquals(listOf("page1.jpg", "page2.jpg"), pages.map { it.name })
         zip.close()
     }
+
+    @Test
+    fun `natural order copes with numbers too long for a Long`() {
+        val names = listOf("scan-100000000000000000000000002.jpg", "scan-100000000000000000000000001.jpg")
+
+        assertEquals(names.reversed(), names.sortedWith(naturalOrderComparator()))
+    }
 }

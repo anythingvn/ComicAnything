@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -37,6 +38,7 @@ fun ReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
 
     FullScreenEffect(controlsVisible = state.isControlsVisible)
+    RotationLockEffect(locked = state.lockRotation)
 
     val bgColor = when (state.filterMode) {
         ColorFilterMode.SEPIA -> Color(0xFFFBF0D9)
@@ -51,11 +53,20 @@ fun ReaderScreen(
             .fillMaxSize()
             .background(bgColor)
     ) {
-        // Canvas Interactive Reader Viewport
-        when (state.readingMode) {
-            ReadingMode.LTR, ReadingMode.RTL -> SinglePageReader(comic, state, viewModel)
-            ReadingMode.DUAL_SPREAD -> DualPageSpreadReader(state, viewModel)
-            ReadingMode.WEBTOON -> WebtoonReader(state, viewModel)
+        // Canvas Interactive Reader Viewport. Keyed by comic, so that moving on to the next volume
+        // starts with a fresh scroll position and zoom.
+        BrightnessSwipeArea(
+            brightness = state.brightness,
+            onChange = viewModel::setBrightness,
+            onChangeFinished = viewModel::saveBrightness
+        ) {
+            key(comic.id) {
+                when (state.readingMode) {
+                    ReadingMode.LTR, ReadingMode.RTL -> SinglePageReader(comic, state, viewModel)
+                    ReadingMode.DUAL_SPREAD -> DualPageSpreadReader(state, viewModel)
+                    ReadingMode.WEBTOON -> WebtoonReader(state, viewModel)
+                }
+            }
         }
 
         // Top Bar Overlay
@@ -141,7 +152,7 @@ fun ReaderScreen(
                 onDismissRequest = { showSettingsSheet = false },
                 containerColor = Color(0xFF1E1E1E)
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
                     Text("Reader Quick Settings", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 18.sp)
                     Spacer(modifier = Modifier.height(16.dp))
 
@@ -185,8 +196,37 @@ fun ReaderScreen(
                             onCheckedChange = { viewModel.toggleAutoCrop() }
                         )
                     }
+                    SettingSwitch("Volume Keys Turn Pages", state.volumeKeysTurnPages) { viewModel.toggleVolumeKeys() }
+                    SettingSwitch("Lock Screen Rotation", state.lockRotation) { viewModel.toggleRotationLock() }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Brightness", color = Color.White)
+                            Text("Swipe up or down the left edge of the page", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        if (state.brightness >= 0f) {
+                            TextButton(onClick = { viewModel.useSystemBrightness() }) { Text("Use system") }
+                        } else {
+                            Text("System", color = Color.Gray)
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun SettingSwitch(label: String, checked: Boolean, onToggle: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = Color.White)
+        Switch(checked = checked, onCheckedChange = { onToggle() })
     }
 }

@@ -50,11 +50,13 @@ class ReadingProgressRepository(
         }
     }
 
-    suspend fun save(comicId: String, progress: ReadingProgress) = withContext(ioDispatcher) {
+    suspend fun save(comicId: String, progress: ReadingProgress) = saveAll(mapOf(comicId to progress))
+
+    suspend fun saveAll(changes: Map<String, ReadingProgress>) = withContext(ioDispatcher) {
         try {
             dataStore.edit { prefs ->
                 val current = prefs[PROGRESS_KEY]?.let { decode(it) } ?: emptyMap()
-                val updated = current + (comicId to progress)
+                val updated = current + changes
                 prefs[PROGRESS_KEY] = Gson().toJson(updated)
             }
             Unit

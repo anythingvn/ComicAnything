@@ -281,4 +281,23 @@ class GoogleDriveRepositoryTest {
 
         assertEquals(setOf("match_a.pdf", "match_b.pdf"), results.map { (it.entry as DriveEntry.ComicFile).comic.title }.toSet())
     }
+
+    @Test
+    fun `parseDriveEntries orders numbered names by number`() {
+        val json = """
+            {"files": [
+                {"id": "a", "name": "Vol 10.cbz", "mimeType": "application/zip"},
+                {"id": "b", "name": "vol 2.cbz", "mimeType": "application/zip"},
+                {"id": "c", "name": "Series 10", "mimeType": "application/vnd.google-apps.folder"},
+                {"id": "d", "name": "Series 9", "mimeType": "application/vnd.google-apps.folder"}
+            ]}
+        """.trimIndent()
+
+        val entries = GoogleDriveRepository().parseDriveEntries(json)
+
+        assertEquals(
+            listOf("d", "c", "b", "a"),
+            entries.map { if (it is DriveEntry.Folder) it.id else (it as DriveEntry.ComicFile).comic.id }
+        )
+    }
 }

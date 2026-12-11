@@ -3,7 +3,12 @@ package com.comicanything.reader.ui.reader
 import android.app.Application
 import android.graphics.Bitmap
 import android.os.Environment
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import com.comicanything.reader.data.backup.Backup
+import com.comicanything.reader.data.backup.decodeBackup
+import com.comicanything.reader.data.backup.encodeBackup
+import com.comicanything.reader.data.backup.mergeProgress
 import androidx.lifecycle.viewModelScope
 import com.comicanything.reader.data.epub.EpubBook
 import com.comicanything.reader.data.epub.extractEpub
@@ -45,7 +50,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -85,6 +93,12 @@ data class ReaderUiState(
     val isSearchingLocalTree: Boolean = false,
     val isLoadingLocalFolder: Boolean = false,
     val activeComic: ComicItem? = null,
+    // What follows activeComic in its folder, once it's been looked up. Null when it's the last.
+    val nextComic: ComicItem? = null,
+    // Saved progress by comic id, for the file lists to mark what has been read.
+    val readingProgress: Map<String, ReadingProgress> = emptyMap(),
+    // How the last backup or restore went, for the dialog that started it.
+    val backupMessage: String? = null,
     val currentPage: Int = 1,
     val totalPages: Int = 48,
     val readingMode: ReadingMode = ReadingMode.LTR,
@@ -95,6 +109,9 @@ data class ReaderUiState(
     // local Compose state in HomeScreenState, specifically so it persists across app restarts the
     // same way they do.
     val isGridLayout: Boolean = true,
+    val volumeKeysTurnPages: Boolean = true,
+    val brightness: Float = SYSTEM_BRIGHTNESS,
+    val lockRotation: Boolean = false,
     val isControlsVisible: Boolean = true,
     // Mirrors activeComic.isFavorite. ComicItem is mutated in place, which Compose can't see, so
     // the bookmark icon is drawn from this.
@@ -361,7 +378,84 @@ class ReaderViewModel @JvmOverloads constructor(
                     isFavorite = progress.isFavorite
                 )
             }
-            _uiState.value = _uiState.value.copy(libraryComics = merged + driveComics, isScanningLocal = false)
+            _uiState.value = _uiState.value.copy(
+                libraryComics = merged + driveComics,
+                readingProgress = persisted,
+                isScanningLocal = false
+            )
+        }
+    }
+
+    /** The contents of a backup file for everything saved now. */
+    suspend fun createBackup(): String = encodeBackup(
+        Backup(
+            progress = progressRepo.getAll(),
+            driveComics = driveLibraryRepo().getAll(),
+            favoriteFolders = savedDriveLinkRepo().getAll(),
+            settings = settingsRepo().get()
+        )
+    )
+
+    /** Adds what [text] holds to what is saved now. Returns false if it isn't a backup. */
+    suspend fun restoreBackup(text: String): Boolean {
+        val backup = decodeBackup(text) ?: return false
+        progressRepo.saveAll(mergeProgress(progressRepo.getAll(), backup.progress))
+        driveLibraryRepo().saveAll(backup.driveComics - driveLibraryRepo().getAll().keys)
+        val folders = savedDriveLinkRepo().getAll().map { it.folderId }.toSet()
+        backup.favoriteFolders.filterNot { it.folderId in folders }.forEach {
+            savedDriveLinkRepo().setFavorite(it.folderId, true, it.customName)
+        }
+        backup.settings?.let { settingsRepo().save(it) }
+
+        loadReaderSettings()
+        loadReadingProgress()
+        loadSavedDriveLinks()
+        refreshLibrary()
+        return true
+    }
+
+    fun exportBackup(destination: Uri) {
+        viewModelScope.launch {
+            val contents = createBackup()
+            val saved = withContext(ioDispatcher) {
+                runCatching {
+                    // "wt" empties a file being written over, so none of its old contents remain.
+                    getApplication<Application>().contentResolver.openOutputStream(destination, "wt")!!.use {
+                        it.write(contents.toByteArray())
+                    }
+                }.isSuccess
+            }
+            showBackupMessage(if (saved) "Backup saved" else "Couldn't save the backup")
+        }
+    }
+
+    fun importBackup(source: Uri) {
+        viewModelScope.launch {
+            val contents = withContext(ioDispatcher) {
+                runCatching {
+                    getApplication<Application>().contentResolver.openInputStream(source)!!.use {
+                        it.readBytes().decodeToString()
+                    }
+                }.getOrNull()
+            }
+            val message = when {
+                contents == null -> "Couldn't read that file"
+                restoreBackup(contents) -> "Backup restored"
+                else -> "That file isn't a ComicAnything backup"
+            }
+            showBackupMessage(message)
+        }
+    }
+
+    fun showBackupMessage(message: String?) {
+        _uiState.value = _uiState.value.copy(backupMessage = message)
+    }
+
+    /** Folder listings need this even before storage permission lets the library be scanned. */
+    fun loadReadingProgress() {
+        viewModelScope.launch {
+            val saved = progressRepo.getAll()
+            _uiState.value = _uiState.value.copy(readingProgress = saved)
         }
     }
 
@@ -773,15 +867,16 @@ class ReaderViewModel @JvmOverloads constructor(
         }
     }
 
-    fun openComic(comic: ComicItem) {
+    fun openComic(comic: ComicItem, startOverIfFinished: Boolean = false) {
         activeOpenJob?.cancel()
         if (comic.format == ComicFormat.EPUB) {
-            openEpubComic(comic)
+            openEpubComic(comic, startOverIfFinished)
             return
         }
         val (previousCache, previousExtractedDir) = capturePreviousComicResources()
         _uiState.value = _uiState.value.copy(
             activeComic = comic,
+            nextComic = null,
             isActiveComicFavorite = comic.isFavorite,
             currentPage = comic.currentPage,
             totalPages = if (comic.totalPages > 0) comic.totalPages else 48,
@@ -793,7 +888,7 @@ class ReaderViewModel @JvmOverloads constructor(
         )
         activeOpenJob = viewModelScope.launch {
             closePreviousComicResources(previousCache, previousExtractedDir)
-            restoreSavedProgress(comic)
+            restoreSavedProgress(comic, startOverIfFinished)
             val source = try {
                 withTimeout(OPEN_TIMEOUT_MS) {
                     withContext(ioDispatcher) {
@@ -856,9 +951,54 @@ class ReaderViewModel @JvmOverloads constructor(
             )
             comic.totalPages = pageCount
             comic.currentPage = resumePage
-            comic.progressPercentage = resumePage.toFloat() / pageCount.toFloat()
+            comic.progressPercentage = fractionRead(resumePage, pageCount)
             persistProgress(comic)
+            launch {
+                val next = comicAfter(comic)
+                if (_uiState.value.activeComic?.id == comic.id) {
+                    _uiState.value = _uiState.value.copy(nextComic = next)
+                }
+            }
             loadPage(cache, resumePage)
+        }
+    }
+
+    /** The comic that follows [comic] in the folder it was opened from: the next volume of a series. */
+    private suspend fun comicAfter(comic: ComicItem): ComicItem? {
+        val siblings = if (comic.source == ComicSource.LOCAL) {
+            val folder = File(comic.pathOrUrl).parent ?: return null
+            localRepo.listDirectory(folder).filterIsInstance<LocalEntry.ComicFile>().map { it.comic }
+        } else {
+            _uiState.value.jumpToEntries.filterIsInstance<DriveEntry.ComicFile>().map { it.comic }
+        }
+        val index = siblings.indexOfFirst { it.pathOrUrl == comic.pathOrUrl }
+        return if (index < 0) null else siblings.getOrNull(index + 1)
+    }
+
+    fun openNextComic() {
+        val next = _uiState.value.nextComic ?: return
+        // Opening another comic drops any save still waiting, so write this one's last page now.
+        _uiState.value.activeComic?.let { persistProgress(it) }
+        openComic(next, startOverIfFinished = true)
+    }
+
+    /**
+     * One step through the comic in reading order: a page, or a two-page spread. Going forward
+     * from the end carries on into the next volume.
+     */
+    fun turnPage(forward: Boolean) {
+        val state = _uiState.value
+        var first = state.currentPage
+        var last = state.currentPage
+        if (state.readingMode == ReadingMode.DUAL_SPREAD) {
+            val (left, right) = spreadPagesFor(state.currentPage, state.totalPages)
+            first = left
+            last = right ?: left
+        }
+        when {
+            forward && last >= state.totalPages -> openNextComic()
+            forward -> setPage(last + 1)
+            first > 1 -> setPage(first - 1)
         }
     }
 
@@ -892,11 +1032,12 @@ class ReaderViewModel @JvmOverloads constructor(
         }
     }
 
-    private fun openEpubComic(comic: ComicItem) {
+    private fun openEpubComic(comic: ComicItem, startOverIfFinished: Boolean) {
         activeOpenJob?.cancel()
         val (previousCache, previousExtractedDir) = capturePreviousComicResources()
         _uiState.value = _uiState.value.copy(
             activeComic = comic,
+            nextComic = null,
             isActiveComicFavorite = comic.isFavorite,
             isControlsVisible = true,
             pageLoadError = null,
@@ -906,7 +1047,7 @@ class ReaderViewModel @JvmOverloads constructor(
         )
         activeOpenJob = viewModelScope.launch {
             closePreviousComicResources(previousCache, previousExtractedDir)
-            restoreSavedProgress(comic)
+            restoreSavedProgress(comic, startOverIfFinished)
             val extractionDir = File(epubCacheRoot(), comic.id)
             val book = try {
                 withContext(ioDispatcher) {
@@ -940,6 +1081,7 @@ class ReaderViewModel @JvmOverloads constructor(
         flushAndTeardown()
         _uiState.value = _uiState.value.copy(
             activeComic = null,
+            nextComic = null,
             currentPageBitmap = null,
             pageLoadError = null,
             epubBook = null
@@ -958,8 +1100,11 @@ class ReaderViewModel @JvmOverloads constructor(
      * A comic picked from a folder listing carries no reading history. Fill in what was saved for
      * it, so that opening it doesn't overwrite its page and favorite with blanks.
      */
-    private suspend fun restoreSavedProgress(comic: ComicItem) {
-        val saved = progressRepo.getAll()[comic.id] ?: return
+    private suspend fun restoreSavedProgress(comic: ComicItem, startOverIfFinished: Boolean) {
+        var saved = progressRepo.getAll()[comic.id] ?: return
+        if (startOverIfFinished && saved.progressPercentage >= 1f) {
+            saved = saved.copy(currentPage = 1, progressPercentage = 0f)
+        }
         if (_uiState.value.activeComic?.id != comic.id) return
         comic.currentPage = saved.currentPage
         comic.totalPages = saved.totalPages
@@ -1016,11 +1161,21 @@ class ReaderViewModel @JvmOverloads constructor(
         _uiState.value = _uiState.value.copy(currentPage = clamped)
         _uiState.value.activeComic?.let { comic ->
             comic.currentPage = clamped
-            comic.progressPercentage = clamped.toFloat() / _uiState.value.totalPages.toFloat()
+            comic.progressPercentage = fractionRead(clamped, _uiState.value.totalPages)
             comic.lastReadTimestamp = System.currentTimeMillis()
             schedulePersist(comic)
         }
         return clamped
+    }
+
+    /** How much has been read with [page] on screen. A two-page spread shows the page after it too. */
+    private fun fractionRead(page: Int, totalPages: Int): Float {
+        val lastShown = if (_uiState.value.readingMode == ReadingMode.DUAL_SPREAD) {
+            spreadPagesFor(page, totalPages).let { (left, right) -> right ?: left }
+        } else {
+            page
+        }
+        return lastShown.toFloat() / totalPages.toFloat()
     }
 
     fun setEpubScrollProgress(percentage: Float) {
@@ -1113,8 +1268,7 @@ class ReaderViewModel @JvmOverloads constructor(
     private fun persistProgress(comic: ComicItem) {
         debounceJob?.cancel()
         viewModelScope.launch(NonCancellable) {
-            progressRepo.save(comic.id, comic.toReadingProgress())
-            persistDriveLibraryEntryIfNeeded(comic)
+            saveProgress(comic)
         }
     }
 
@@ -1122,9 +1276,17 @@ class ReaderViewModel @JvmOverloads constructor(
         debounceJob?.cancel()
         debounceJob = viewModelScope.launch {
             delay(1_500)
-            progressRepo.save(comic.id, comic.toReadingProgress())
-            persistDriveLibraryEntryIfNeeded(comic)
+            saveProgress(comic)
         }
+    }
+
+    private suspend fun saveProgress(comic: ComicItem) {
+        val progress = comic.toReadingProgress()
+        _uiState.value = _uiState.value.copy(
+            readingProgress = _uiState.value.readingProgress + (comic.id to progress)
+        )
+        progressRepo.save(comic.id, progress)
+        persistDriveLibraryEntryIfNeeded(comic)
     }
 
     /**
@@ -1175,6 +1337,48 @@ class ReaderViewModel @JvmOverloads constructor(
         persistReaderSettings()
     }
 
+    fun toggleVolumeKeys() {
+        _uiState.value = _uiState.value.copy(volumeKeysTurnPages = !_uiState.value.volumeKeysTurnPages)
+        persistReaderSettings()
+    }
+
+    fun toggleRotationLock() {
+        _uiState.value = _uiState.value.copy(lockRotation = !_uiState.value.lockRotation)
+        persistReaderSettings()
+    }
+
+    /** While a swipe is changing the brightness. Call [saveBrightness] once it ends. */
+    fun setBrightness(level: Float) {
+        _uiState.value = _uiState.value.copy(brightness = level.coerceIn(MIN_BRIGHTNESS, 1f))
+    }
+
+    fun saveBrightness() {
+        persistReaderSettings()
+    }
+
+    fun useSystemBrightness() {
+        _uiState.value = _uiState.value.copy(brightness = SYSTEM_BRIGHTNESS)
+        persistReaderSettings()
+    }
+
+    // A webtoon has no pages to turn, so the volume keys ask its list to scroll: true is down.
+    private val _webtoonScrolls = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
+    val webtoonScrolls: SharedFlow<Boolean> = _webtoonScrolls.asSharedFlow()
+
+    /**
+     * A volume key event. Returns false if the key should do its usual job of changing the volume.
+     * Only a new press moves; holding the key down and letting go are swallowed along with it.
+     */
+    fun onVolumeKey(forward: Boolean, isNewPress: Boolean): Boolean {
+        val state = _uiState.value
+        val comic = state.activeComic ?: return false
+        if (!state.volumeKeysTurnPages || comic.format == ComicFormat.EPUB) return false
+        if (isNewPress) {
+            if (state.readingMode == ReadingMode.WEBTOON) _webtoonScrolls.tryEmit(forward) else turnPage(forward)
+        }
+        return true
+    }
+
     /**
      * Loads the persisted Quick Settings (reading mode, color filter, auto-crop, Recent tab
      * grid/list layout) and applies them to state. Called once from MainActivity.onCreate() --
@@ -1188,7 +1392,10 @@ class ReaderViewModel @JvmOverloads constructor(
                 readingMode = settings.readingMode,
                 filterMode = settings.filterMode,
                 autoCropMargins = settings.autoCropMargins,
-                isGridLayout = settings.isGridLayout
+                isGridLayout = settings.isGridLayout,
+                volumeKeysTurnPages = settings.volumeKeysTurnPages,
+                brightness = settings.brightness,
+                lockRotation = settings.lockRotation
             )
         }
     }
@@ -1211,7 +1418,17 @@ class ReaderViewModel @JvmOverloads constructor(
     private fun persistReaderSettings() {
         val state = _uiState.value
         runBlocking(ioDispatcher) {
-            settingsRepo().save(ReaderSettings(state.readingMode, state.filterMode, state.autoCropMargins, state.isGridLayout))
+            settingsRepo().save(
+                ReaderSettings(
+                    readingMode = state.readingMode,
+                    filterMode = state.filterMode,
+                    autoCropMargins = state.autoCropMargins,
+                    isGridLayout = state.isGridLayout,
+                    volumeKeysTurnPages = state.volumeKeysTurnPages,
+                    brightness = state.brightness,
+                    lockRotation = state.lockRotation
+                )
+            )
         }
     }
 

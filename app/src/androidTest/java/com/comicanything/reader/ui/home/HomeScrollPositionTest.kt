@@ -156,7 +156,7 @@ class HomeScrollPositionTest {
         waitForText("My series")
         composeTestRule.onNodeWithText("My series").performClick()
         composeTestRule.waitForIdle()
-        // Files come back in whatever order the disk lists them, so pick one off the screen.
+        // A file far enough down the list to be off the screen.
         val farDown = viewModel.uiState.value.downloadedComics[50].title
         scrollListTo(50, farDown)
 

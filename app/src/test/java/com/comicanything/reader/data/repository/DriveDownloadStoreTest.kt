@@ -144,4 +144,24 @@ class DriveDownloadStoreTest {
         assertTrue(result.exists())
         assertEquals("hello", result.readText())
     }
+
+    @Test
+    fun `listAll orders folders and files by number`() {
+        val root = java.nio.file.Files.createTempDirectory("downloads-order").toFile()
+        for (folder in listOf("Series 10", "Series 2")) {
+            val dir = java.io.File(root, folder).apply { mkdirs() }
+            listOf("Vol 10.cbz", "vol 2.cbz", "Vol 1.cbz").forEach { java.io.File(dir, it).writeText("x") }
+        }
+
+        val names = DriveDownloadStore(root).listAll().map { "${it.folderName}/${it.title}" }
+
+        root.deleteRecursively()
+        assertEquals(
+            listOf(
+                "Series 2/Vol 1.cbz", "Series 2/vol 2.cbz", "Series 2/Vol 10.cbz",
+                "Series 10/Vol 1.cbz", "Series 10/vol 2.cbz", "Series 10/Vol 10.cbz"
+            ),
+            names
+        )
+    }
 }

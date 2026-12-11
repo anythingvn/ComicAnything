@@ -1,5 +1,13 @@
 package com.comicanything.reader.ui.home
 
+import java.util.Locale
+import java.util.Date
+import java.text.SimpleDateFormat
+import androidx.compose.foundation.verticalScroll
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import com.comicanything.reader.ui.reader.readingStatus
+import com.comicanything.reader.data.repository.ReadingProgress
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -178,6 +186,12 @@ fun HomeScreen(
     val state by viewModel.uiState.collectAsState()
     var driveUrlInput by remember { mutableStateOf("") }
     var showAboutDialog by remember { mutableStateOf(false) }
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(viewModel::exportBackup)
+    }
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::importBackup)
+    }
 
     // Debounces the recursive Drive/Local tree search behind the query field: a live search call
     // per keystroke would hammer the Drive API (a network round trip per folder visited) and
@@ -209,185 +223,197 @@ fun HomeScreen(
         homeScreenState.selectedFormats
     )
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (homeScreenState.isSearchActive) {
-                        TextField(
-                            value = homeScreenState.searchQuery,
-                            onValueChange = { homeScreenState.searchQuery = it },
-                            placeholder = { Text("Search by name...") },
-                            singleLine = true,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Book,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(end = 8.dp)
+    CompositionLocalProvider(LocalReadingProgress provides state.readingProgress) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        if (homeScreenState.isSearchActive) {
+                            TextField(
+                                value = homeScreenState.searchQuery,
+                                onValueChange = { homeScreenState.searchQuery = it },
+                                placeholder = { Text("Search by name...") },
+                                singleLine = true,
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            Text(
-                                text = "ComicAnything",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 20.sp
-                            )
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Book,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(end = 8.dp)
+                                )
+                                Text(
+                                    text = "ComicAnything",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 20.sp
+                                )
+                            }
                         }
-                    }
-                },
-                actions = {
-                    if (homeScreenState.isSearchActive) {
-                        IconButton(onClick = { homeScreenState.isSearchActive = false; homeScreenState.searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close search")
+                    },
+                    actions = {
+                        if (homeScreenState.isSearchActive) {
+                            IconButton(onClick = { homeScreenState.isSearchActive = false; homeScreenState.searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Close search")
+                            }
+                        } else {
+                            IconButton(onClick = { showAboutDialog = true }) {
+                                Icon(Icons.Default.Info, contentDescription = "About")
+                            }
+                            IconButton(onClick = { homeScreenState.isSearchActive = true }) {
+                                Icon(Icons.Default.Search, contentDescription = "Search")
+                            }
                         }
-                    } else {
-                        IconButton(onClick = { showAboutDialog = true }) {
-                            Icon(Icons.Default.Info, contentDescription = "About")
-                        }
-                        IconButton(onClick = { homeScreenState.isSearchActive = true }) {
-                            Icon(Icons.Default.Search, contentDescription = "Search")
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                )
+            },
+            bottomBar = {
+                NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface
-                )
-            )
-        },
-        bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.History, contentDescription = null) },
+                        label = { Text("Recent") },
+                        selected = homeScreenState.selectedTab == 0,
+                        onClick = { homeScreenState.selectedTab = 0 }
+                    )
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        label = { Text("Go to Folder") },
+                        selected = homeScreenState.selectedTab == 1,
+                        onClick = { homeScreenState.selectedTab = 1 }
+                    )
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.Download, contentDescription = null) },
+                        label = { Text("Downloaded") },
+                        selected = homeScreenState.selectedTab == 2,
+                        onClick = { homeScreenState.selectedTab = 2 }
+                    )
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                        label = { Text("Storage") },
+                        selected = homeScreenState.selectedTab == 3,
+                        onClick = { homeScreenState.selectedTab = 3 }
+                    )
+                }
+            }
+        ) { paddingValues ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .background(MaterialTheme.colorScheme.background)
             ) {
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.History, contentDescription = null) },
-                    label = { Text("Recent") },
-                    selected = homeScreenState.selectedTab == 0,
-                    onClick = { homeScreenState.selectedTab = 0 }
-                )
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    label = { Text("Go to Folder") },
-                    selected = homeScreenState.selectedTab == 1,
-                    onClick = { homeScreenState.selectedTab = 1 }
-                )
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.Download, contentDescription = null) },
-                    label = { Text("Downloaded") },
-                    selected = homeScreenState.selectedTab == 2,
-                    onClick = { homeScreenState.selectedTab = 2 }
-                )
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                    label = { Text("Storage") },
-                    selected = homeScreenState.selectedTab == 3,
-                    onClick = { homeScreenState.selectedTab = 3 }
-                )
+                when (homeScreenState.selectedTab) {
+                    0 -> ContinueReadingContent(
+                        state = state,
+                        viewModel = viewModel,
+                        comics = recentlyReadComics,
+                        favoritesOnly = homeScreenState.favoritesOnly,
+                        onToggleFavoritesOnly = { homeScreenState.favoritesOnly = !homeScreenState.favoritesOnly },
+                        selectedFormats = homeScreenState.selectedFormats,
+                        onFormatToggle = { format ->
+                            homeScreenState.selectedFormats = if (format in homeScreenState.selectedFormats) homeScreenState.selectedFormats - format else homeScreenState.selectedFormats + format
+                        },
+                        isGridLayout = state.isGridLayout,
+                        onToggleLayout = { viewModel.toggleGridLayout() },
+                        onOpenComic = onOpenComic,
+                        onRequestPermission = onRequestPermission,
+                        gridState = homeScreenState.gridState("recent"),
+                        listState = homeScreenState.listState("recent")
+                    )
+                    1 -> JumpToFolderContent(
+                        state = state,
+                        input = driveUrlInput,
+                        onInputChange = { driveUrlInput = it },
+                        onFetchLink = { viewModel.navigateToLinkedFolderInJumpTab(driveUrlInput) },
+                        onConnectDrive = onConnectDrive,
+                        entries = state.jumpToEntries,
+                        searchResults = state.jumpToSearchResults,
+                        isSearchingTree = state.isSearchingJumpToTree,
+                        searchError = state.jumpToSearchError,
+                        onRetrySearch = { viewModel.searchJumpToTree(homeScreenState.searchQuery) },
+                        onNavigateFolder = { id, name -> viewModel.navigateJumpToFolder(id, name) },
+                        onNavigateUp = { index -> viewModel.navigateJumpToUp(index) },
+                        onNavigateToBreadcrumbs = { breadcrumbs -> viewModel.navigateJumpToBreadcrumbs(breadcrumbs) },
+                        onRetry = { viewModel.retryJumpToFolder() },
+                        onOpenComic = onOpenComic,
+                        onSetFavorite = { folderId, isFavorite, customName -> viewModel.setFolderFavorite(folderId, isFavorite, customName) },
+                        onRemoveSavedLink = { folderId -> viewModel.removeSavedDriveLink(folderId) },
+                        onOpenSavedLink = { folderId ->
+                            driveUrlInput = folderId
+                            val name = state.savedDriveLinks.find { it.folderId == folderId }?.customName
+                            viewModel.navigateToLinkedFolderInJumpTab(folderId, name)
+                        },
+                        onClearJumpToFolder = {
+                            driveUrlInput = ""
+                            viewModel.clearJumpToFolder()
+                        },
+                        onNavigateToMyDrive = {
+                            driveUrlInput = "root"
+                            viewModel.navigateToLinkedFolderInJumpTab("root", "My Drive")
+                        },
+                        onDownloadComic = { comic -> viewModel.downloadDriveComic(comic) },
+                        onDeleteComicCache = { comic -> viewModel.deleteDriveComicCache(comic) },
+                        onDownloadFolder = { folderId, folderName -> viewModel.downloadDriveFolder(folderId, folderName) },
+                        gridStateFor = { folderId -> homeScreenState.gridState("drive:$folderId") }
+                    )
+                    2 -> DownloadedTabContent(
+                        state = state,
+                        onLoad = { viewModel.showDownloadedFiles() },
+                        onOpenComic = onOpenComic,
+                        onDelete = { comic -> viewModel.deleteDownloadedComic(comic) },
+                        homeScreenState = homeScreenState
+                    )
+                    3 -> LocalFilesContent(
+                        state = state,
+                        viewModel = viewModel,
+                        entries = state.localEntries,
+                        searchResults = state.localSearchResults,
+                        isSearchingTree = state.isSearchingLocalTree,
+                        onNavigateFolder = { path, name -> viewModel.navigateLocalFolder(path, name) },
+                        onNavigateUp = { index -> viewModel.navigateLocalUp(index) },
+                        onNavigateToBreadcrumbs = { breadcrumbs -> viewModel.navigateLocalToBreadcrumbs(breadcrumbs) },
+                        onOpenComic = onOpenComic,
+                        onRequestPermission = onRequestPermission,
+                        gridStateFor = { path -> homeScreenState.gridState("local:$path") }
+                    )
+                }
             }
         }
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            when (homeScreenState.selectedTab) {
-                0 -> ContinueReadingContent(
-                    state = state,
-                    viewModel = viewModel,
-                    comics = recentlyReadComics,
-                    favoritesOnly = homeScreenState.favoritesOnly,
-                    onToggleFavoritesOnly = { homeScreenState.favoritesOnly = !homeScreenState.favoritesOnly },
-                    selectedFormats = homeScreenState.selectedFormats,
-                    onFormatToggle = { format ->
-                        homeScreenState.selectedFormats = if (format in homeScreenState.selectedFormats) homeScreenState.selectedFormats - format else homeScreenState.selectedFormats + format
-                    },
-                    isGridLayout = state.isGridLayout,
-                    onToggleLayout = { viewModel.toggleGridLayout() },
-                    onOpenComic = onOpenComic,
-                    onRequestPermission = onRequestPermission,
-                    gridState = homeScreenState.gridState("recent"),
-                    listState = homeScreenState.listState("recent")
-                )
-                1 -> JumpToFolderContent(
-                    state = state,
-                    input = driveUrlInput,
-                    onInputChange = { driveUrlInput = it },
-                    onFetchLink = { viewModel.navigateToLinkedFolderInJumpTab(driveUrlInput) },
-                    onConnectDrive = onConnectDrive,
-                    entries = state.jumpToEntries,
-                    searchResults = state.jumpToSearchResults,
-                    isSearchingTree = state.isSearchingJumpToTree,
-                    searchError = state.jumpToSearchError,
-                    onRetrySearch = { viewModel.searchJumpToTree(homeScreenState.searchQuery) },
-                    onNavigateFolder = { id, name -> viewModel.navigateJumpToFolder(id, name) },
-                    onNavigateUp = { index -> viewModel.navigateJumpToUp(index) },
-                    onNavigateToBreadcrumbs = { breadcrumbs -> viewModel.navigateJumpToBreadcrumbs(breadcrumbs) },
-                    onRetry = { viewModel.retryJumpToFolder() },
-                    onOpenComic = onOpenComic,
-                    onSetFavorite = { folderId, isFavorite, customName -> viewModel.setFolderFavorite(folderId, isFavorite, customName) },
-                    onRemoveSavedLink = { folderId -> viewModel.removeSavedDriveLink(folderId) },
-                    onOpenSavedLink = { folderId ->
-                        driveUrlInput = folderId
-                        val name = state.savedDriveLinks.find { it.folderId == folderId }?.customName
-                        viewModel.navigateToLinkedFolderInJumpTab(folderId, name)
-                    },
-                    onClearJumpToFolder = {
-                        driveUrlInput = ""
-                        viewModel.clearJumpToFolder()
-                    },
-                    onNavigateToMyDrive = {
-                        driveUrlInput = "root"
-                        viewModel.navigateToLinkedFolderInJumpTab("root", "My Drive")
-                    },
-                    onDownloadComic = { comic -> viewModel.downloadDriveComic(comic) },
-                    onDeleteComicCache = { comic -> viewModel.deleteDriveComicCache(comic) },
-                    onDownloadFolder = { folderId, folderName -> viewModel.downloadDriveFolder(folderId, folderName) },
-                    gridStateFor = { folderId -> homeScreenState.gridState("drive:$folderId") }
-                )
-                2 -> DownloadedTabContent(
-                    state = state,
-                    onLoad = { viewModel.showDownloadedFiles() },
-                    onOpenComic = onOpenComic,
-                    onDelete = { comic -> viewModel.deleteDownloadedComic(comic) },
-                    homeScreenState = homeScreenState
-                )
-                3 -> LocalFilesContent(
-                    state = state,
-                    viewModel = viewModel,
-                    entries = state.localEntries,
-                    searchResults = state.localSearchResults,
-                    isSearchingTree = state.isSearchingLocalTree,
-                    onNavigateFolder = { path, name -> viewModel.navigateLocalFolder(path, name) },
-                    onNavigateUp = { index -> viewModel.navigateLocalUp(index) },
-                    onNavigateToBreadcrumbs = { breadcrumbs -> viewModel.navigateLocalToBreadcrumbs(breadcrumbs) },
-                    onOpenComic = onOpenComic,
-                    onRequestPermission = onRequestPermission,
-                    gridStateFor = { path -> homeScreenState.gridState("local:$path") }
-                )
-            }
-        }
-    }
 
-    if (showAboutDialog) {
-        AboutDialog(
-            onDismiss = { showAboutDialog = false },
-            isDriveConnected = state.isDriveConnected,
-            accountEmail = state.driveAccountEmail,
-            authError = state.driveAuthError,
-            onConnectDrive = onConnectDrive,
-            onDisconnectDrive = onDisconnectDrive,
-            onSwitchDriveAccount = onSwitchDriveAccount,
-            onClearCache = { viewModel.clearDriveCache() }
-        )
+        if (showAboutDialog) {
+            AboutDialog(
+                onDismiss = {
+                    showAboutDialog = false
+                    viewModel.showBackupMessage(null)
+                },
+                isDriveConnected = state.isDriveConnected,
+                accountEmail = state.driveAccountEmail,
+                authError = state.driveAuthError,
+                onConnectDrive = onConnectDrive,
+                onDisconnectDrive = onDisconnectDrive,
+                onSwitchDriveAccount = onSwitchDriveAccount,
+                onClearCache = { viewModel.clearDriveCache() },
+                backupMessage = state.backupMessage,
+                onBackUp = {
+                    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    saveBackup.launch("ComicAnything-backup-$today.json")
+                },
+                // Not just JSON: some file apps report a .json file as a generic type.
+                onRestore = { openBackup.launch(arrayOf("*/*")) }
+            )
+        }
     }
 }
 
@@ -400,7 +426,10 @@ private fun AboutDialog(
     onConnectDrive: () -> Unit,
     onDisconnectDrive: () -> Unit,
     onSwitchDriveAccount: () -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    backupMessage: String?,
+    onBackUp: () -> Unit,
+    onRestore: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -408,7 +437,7 @@ private fun AboutDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Image(
@@ -479,6 +508,29 @@ private fun AboutDialog(
                     TextButton(onClick = onConnectDrive) {
                         Text("Connect")
                     }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(color = Color.DarkGray)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(text = "Backup", color = Color.Gray, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Reading progress, favorites and settings. Comic files are not included.",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = onBackUp) { Text("Back up") }
+                    TextButton(onClick = onRestore) { Text("Restore") }
+                }
+                if (backupMessage != null) {
+                    Text(
+                        text = backupMessage,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 TextButton(onClick = onDismiss) {
@@ -848,6 +900,15 @@ private fun DriveComicDownloadAction(
     }
 }
 
+private val LocalReadingProgress = compositionLocalOf<Map<String, ReadingProgress>> { emptyMap() }
+
+/** A file row's second line: [label], followed by how far [comic] has been read, if it has. */
+@Composable
+private fun withReadingStatus(label: String, comic: ComicItem): String {
+    val status = readingStatus(LocalReadingProgress.current[comic.id], comic.format)
+    return if (status == null) label else "$label • $status"
+}
+
 /** A single comic file row within a folder's listing -- shared by the downloaded and not-yet-downloaded sections in [DriveFolderBrowser] so the two stay visually identical apart from which section they're in. */
 @Composable
 private fun DriveComicFileRow(
@@ -862,7 +923,7 @@ private fun DriveComicFileRow(
         headlineContent = { Text(comic.title, color = Color.White, fontWeight = FontWeight.Bold) },
         supportingContent = {
             val label = if (isCached) "${comic.format.name} • Downloaded" else comic.format.name
-            Text(label, color = Color.Gray, fontSize = 12.sp)
+            Text(withReadingStatus(label, comic), color = Color.Gray, fontSize = 12.sp)
         },
         leadingContent = { Icon(Icons.Default.Book, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         trailingContent = {
@@ -1112,7 +1173,7 @@ private fun DriveFolderBrowser(
                                 supportingContent = {
                                     val base = pathLabel?.let { "$it • ${entry.comic.format.name}" } ?: entry.comic.format.name
                                     val label = if (entry.comic.id in cachedIds) "$base • Downloaded" else base
-                                    Text(label, color = Color.Gray, fontSize = 12.sp)
+                                    Text(withReadingStatus(label, entry.comic), color = Color.Gray, fontSize = 12.sp)
                                 },
                                 leadingContent = { Icon(Icons.Default.Book, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 trailingContent = {
@@ -1248,7 +1309,7 @@ fun DownloadedTabContent(
     LaunchedEffect(Unit) { onLoad() }
 
     var selectedFolder by homeScreenState::downloadedFolder
-    val grouped = remember(state.downloadedComics) { state.downloadedComics.groupBy { it.folderName ?: "Unsorted" }.toSortedMap() }
+    val grouped = remember(state.downloadedComics) { state.downloadedComics.groupBy { it.folderName ?: "Unsorted" } }
 
     // If the folder currently drilled into loses its last file (the user just deleted it), bounce
     // back to the folder list instead of leaving an empty screen with no way out.
@@ -1737,7 +1798,10 @@ fun LocalFilesContent(
                                     val pathLabel = rootPath?.let { localDisplayPath(it, entry.comic.pathOrUrl) }
                                     ListItem(
                                         headlineContent = { Text(entry.comic.title, color = Color.White, fontWeight = FontWeight.Bold) },
-                                        supportingContent = { Text(pathLabel?.let { "$it • ${entry.comic.format.name}" } ?: entry.comic.format.name, color = Color.Gray, fontSize = 12.sp) },
+                                        supportingContent = {
+                                            val label = pathLabel?.let { "$it • ${entry.comic.format.name}" } ?: entry.comic.format.name
+                                            Text(withReadingStatus(label, entry.comic), color = Color.Gray, fontSize = 12.sp)
+                                        },
                                         leadingContent = {
                                             ComicCoverThumbnail(
                                                 comic = entry.comic,
@@ -1787,7 +1851,7 @@ fun LocalFilesContent(
                             )
                             is LocalEntry.ComicFile -> ListItem(
                                 headlineContent = { Text(entry.comic.title, color = Color.White, fontWeight = FontWeight.Bold) },
-                                supportingContent = { Text(entry.comic.format.name, color = Color.Gray, fontSize = 12.sp) },
+                                supportingContent = { Text(withReadingStatus(entry.comic.format.name, entry.comic), color = Color.Gray, fontSize = 12.sp) },
                                 leadingContent = {
                                     ComicCoverThumbnail(
                                         comic = entry.comic,
