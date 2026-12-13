@@ -21,6 +21,11 @@ class RangeFile(private val context: Context, private val reader: RangeReader) :
     private val failure = AtomicReference<Exception?>(null)
     private val thread = HandlerThread("range-file").apply { start() }
 
+    /** True once the descriptor has been closed and nothing will read this again. */
+    @Volatile
+    var isReleased = false
+        private set
+
     /** Closing the returned descriptor releases everything. */
     fun open(): ParcelFileDescriptor = try {
         context.getSystemService(StorageManager::class.java)
@@ -45,6 +50,7 @@ class RangeFile(private val context: Context, private val reader: RangeReader) :
     }
 
     override fun onRelease() {
+        isReleased = true
         thread.quitSafely()
     }
 }

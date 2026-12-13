@@ -28,7 +28,8 @@ class DriveStreamingTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     private class MemoryReader(private val bytes: ByteArray) : RangeReader {
-        @Volatile var bytesRead = 0L
+        private val read = java.util.concurrent.atomic.AtomicLong()
+        val bytesRead get() = read.get()
         @Volatile var offline = false
         val size get() = bytes.size
 
@@ -37,7 +38,7 @@ class DriveStreamingTest {
         override fun read(offset: Long, size: Int): ByteArray {
             if (offline) throw DriveApiException(OFFLINE)
             val end = minOf(offset + size, length).toInt()
-            bytesRead += end - offset
+            read.addAndGet(end - offset)
             return bytes.copyOfRange(offset.toInt(), end)
         }
     }
@@ -93,6 +94,54 @@ class DriveStreamingTest {
         val page = source.getPage(7)
         assertEquals(page.width * 2, page.height)
         assertTrue("fetched ${reader.bytesRead} of ${reader.size}", reader.bytesRead < reader.size / 2)
+        source.close()
+    }
+
+    /**
+     * Laid out as scanners and most converters do it: each page's dictionary next to its own
+     * picture, so the dictionaries are spread from one end of the file to the other.
+     */
+    private fun scannedPdf(pages: Int): ByteArray {
+        val jpeg = ByteArrayOutputStream().also { noise(400, 600, 1).compress(Bitmap.CompressFormat.JPEG, 100, it) }.toByteArray()
+        val out = ByteArrayOutputStream()
+        val offsets = mutableListOf<Int>()
+        fun write(text: String) = out.write(text.toByteArray(Charsets.ISO_8859_1))
+        fun obj(body: () -> Unit) {
+            offsets.add(out.size())
+            write("${offsets.size} 0 obj\n")
+            body()
+            write("\nendobj\n")
+        }
+        write("%PDF-1.4\n")
+        obj { write("<</Type/Catalog/Pages 2 0 R>>") }
+        obj { write("<</Type/Pages/Count $pages/Kids[${(0 until pages).joinToString(" ") { "${3 + 3 * it} 0 R" }}]>>") }
+        repeat(pages) { index ->
+            val page = 3 + 3 * index
+            obj { write("<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Contents ${page + 1} 0 R/Resources<</XObject<</I ${page + 2} 0 R>>>>>>") }
+            val draw = "q 400 0 0 600 0 0 cm /I Do Q"
+            obj { write("<</Length ${draw.length}>>\nstream\n$draw\nendstream") }
+            obj {
+                write("<</Type/XObject/Subtype/Image/Width 400/Height 600/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpeg.size}>>\nstream\n")
+                out.write(jpeg)
+                write("\nendstream")
+            }
+        }
+        val table = out.size()
+        write("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n")
+        offsets.forEach { write("%010d 00000 n \n".format(it)) }
+        write("trailer\n<</Size ${offsets.size + 1}/Root 1 0 R>>\nstartxref\n$table\n%%EOF\n")
+        return out.toByteArray()
+    }
+
+    @Test
+    fun jumpingDeepIntoAPdfDoesNotFetchWhatLiesBetween() = runBlocking {
+        val reader = MemoryReader(scannedPdf(pages = 60))
+        val source = openStreamingPageSource(context, ComicFormat.PDF, reader)
+
+        val page = source.getPage(60)
+
+        assertEquals(page.width * 3 / 2, page.height)
+        assertTrue("fetched ${reader.bytesRead} of ${reader.size}", reader.bytesRead < reader.size / 4)
         source.close()
     }
 

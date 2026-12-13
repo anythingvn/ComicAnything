@@ -10,6 +10,7 @@ import com.comicanything.reader.data.repository.DriveDownloadStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.thread
 
 /**
  * Whether a comic can be read straight from Drive, a page at a time. Everything else is
@@ -25,8 +26,11 @@ fun canStreamFromDrive(comic: ComicItem, store: () -> DriveDownloadStore, sdk: I
 fun openStreamingPageSource(context: Context, format: ComicFormat, reader: RangeReader): ComicPageSource = when {
     format == ComicFormat.CBZ -> StreamingCbzPageSource(reader)
     format == ComicFormat.PDF && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
-        val file = RangeFile(context, BlockCachedRangeReader(reader))
-        PdfPageSource(file.open(), file::takeFailure)
+        val cached = BlockCachedRangeReader(reader)
+        val file = RangeFile(context, cached)
+        PdfPageSource(file.open(), file::takeFailure).also {
+            thread(name = "pdf-prefetch", isDaemon = true) { prefetchPdfPages(cached) { file.isReleased } }
+        }
     }
     else -> throw UnsupportedFormatException(format)
 }
